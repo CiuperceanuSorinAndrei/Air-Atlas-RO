@@ -13650,11 +13650,11 @@
       "withdrawals": []
     }
   ],
-  "generatedAt": "2026-12-01T02:20:46.384680+00:00",
-  "generation": 255,
+  "generatedAt": "2026-12-01T03:20:48.691641+00:00",
+  "generation": 256,
   "inventoryVersion": 1,
   "mode": "controlled-degradation",
-  "previousRunSha256": "014f369ee35619da06ca7a37a608024403c007d3c2273fe13dc996b81bb779a9",
+  "previousRunSha256": "cf09273852ec595dfa82a94a9ae80eb4546fed14a6d7c653a8bf4db25786fb85",
   "quarantine": [],
   "registryManifestSha256": "eac7159fb2ea82152dca33fd2b125f6aafa8b93df146f72ba39727fff7070db1",
   "runIncident": "globalDiscoveryFailure",
