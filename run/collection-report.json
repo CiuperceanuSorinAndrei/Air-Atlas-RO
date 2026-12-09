@@ -1,8 +1,8 @@
 {
   "blockedBy": null,
   "budget": {
-    "degradedChannels": 1,
-    "degradedStations": 1,
+    "degradedChannels": 0,
+    "degradedStations": 0,
     "withinBudget": true
   },
   "decision": "normal",
@@ -745,18 +745,13 @@
   "mode": "controlled-degradation",
   "omittedReadings": [],
   "outcomes": {
-    "available": 639,
+    "available": 640,
     "empty": 77,
-    "failed": 1,
+    "failed": 0,
     "missing": 0,
     "quarantined": 0
   },
-  "retainedFallbacks": [
-    [
-      "RO0156A",
-      "NO2"
-    ]
-  ],
+  "retainedFallbacks": [],
   "schemaVersion": 2,
-  "stateSha256": "edf2ac9c6058c3b6cb978ed253069a22c354e6ccc7dc395845859b50394b5003"
+  "stateSha256": "921233c0a05261786fda8a2f10ed1491b2aded9df899ffdc64138991aae33cf3"
 }
