@@ -417,6 +417,12 @@ def test_workflows_keep_secrets_in_one_step_and_data_out_of_the_approved_site():
     assert "      name: rnmca\n      deployment: false\n" in collect
     assert "  group: refresh-rnmca\n  cancel-in-progress: false\n" in collect
     assert collect.count("if: github.ref == 'refs/heads/main'\n") == 1
+    assert (
+        "  workflow_run:\n    workflows: [Refresh EEA observations]\n"
+        "    types: [requested]\n    branches: [main]\n"
+    ) in collect
+    eea = (ROOT / ".github/workflows/refresh-eea.yml").read_text()
+    assert eea.startswith("name: Refresh EEA observations\n")
     deploy = (ROOT / ".github/workflows/deploy-pages.yml").read_text()
     build, data = deploy.split("\n  data:\n")
     for job, artifact in (

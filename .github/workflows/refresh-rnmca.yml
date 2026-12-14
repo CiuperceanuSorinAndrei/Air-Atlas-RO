@@ -1,6 +1,10 @@
 name: Refresh RNMCA snapshot
 
 on:
+  workflow_run:
+    workflows: [Refresh EEA observations]
+    types: [requested]
+    branches: [main]
   schedule:
     - cron: '8,38 * * * *'
   workflow_dispatch:
