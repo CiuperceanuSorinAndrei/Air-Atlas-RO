@@ -1,0 +1,25 @@
+.rnmca-preview .workspace { padding-bottom: 20px; }
+.rnmca-preview .search-field input { padding-right: 14px; }
+.rnmca-preview .station-result { min-height: 72px; }
+.rnmca-preview .station-result:hover { background: #e9f1f0; }
+.rnmca-preview .back-button { min-height: 44px; }
+.rnmca-preview .measurement-list { margin-top: 16px; }
+.rnmca-preview .station-marker.is-old { background: #fff; border: 2px solid #536576; }
+.rnmca-preview .station-marker.is-retained { background: #ad6d21; }
+.rnmca-preview .station-dot.retained { background: #ad6d21; }
+.rnmca-reload { min-height: 44px; margin-top: 4px; }
+.rnmca-preview .station-marker:focus-visible { outline: 3px solid #2749a5; outline-offset: 3px; }
+.rnmca-preview .station-marker { cursor: pointer; }
+.rnmca-preview-label { font-size: 13px; color: var(--muted); }
+.rnmca-source { padding: 10px 22px 18px; }
+.rnmca-map-legend { display: flex; flex-wrap: wrap; gap: 16px; margin: 0 6px; }
+.rnmca-map-legend span:first-child { color: var(--teal); }
+@media (max-width: 760px) {
+  .rnmca-preview .workspace { row-gap: 12px; }
+  .rnmca-preview .search-area { border-radius: 24px; padding-bottom: 16px; }
+  .rnmca-preview .map-area { grid-row: 2; }
+  .rnmca-preview .panel-content { grid-row: 3; border-radius: 24px; }
+  .rnmca-preview .panel-content.has-detail { max-height: none; overflow: visible; }
+  .rnmca-preview .station-detail { padding-bottom: 20px; }
+  .rnmca-source { grid-row: 4; }
+}

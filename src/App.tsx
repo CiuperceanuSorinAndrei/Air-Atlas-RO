@@ -434,6 +434,9 @@ function App() {
         >
           <span>Atlasul Aerului</span>
         </a>
+        {import.meta.env.VITE_RNMCA_MAP === '1' && (
+          <a className="text-button" href={`${import.meta.env.BASE_URL}?source=rnmca`}>Stațiile RNMCA</a>
+        )}
       </header>
       <div className="workspace">
         <aside

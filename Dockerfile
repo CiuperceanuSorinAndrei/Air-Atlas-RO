@@ -5,7 +5,8 @@ RUN npm ci --ignore-scripts
 COPY index.html tsconfig.json tsconfig.app.json tsconfig.node.json vite.config.ts ./
 COPY public public
 COPY src src
-ENV VITE_PILOT_HISTORY=1
+ARG VITE_RNMCA_MAP=0
+ENV VITE_PILOT_HISTORY=1 VITE_RNMCA_MAP=$VITE_RNMCA_MAP
 RUN npm run build
 
 FROM python:3.13-slim-bookworm@sha256:a5a7017efc5969e00ae2b91c8eb0631049a569652aa4ffc4501769049ae45c72

@@ -1,0 +1,19 @@
+[Unit]
+Description=Atlas national RNMCA snapshot refresh
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=atlas-rnmca
+Group=atlas-rnmca
+WorkingDirectory=/opt/atlas
+EnvironmentFile=/etc/atlas/rnmca.env
+Environment=PYTHONDONTWRITEBYTECODE=1
+TimeoutStartSec=180
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/atlas/rnmca-private /var/lib/atlas/rnmca-public
+ExecStart=/usr/bin/python3 -m scripts.refresh_rnmca_snapshot --catalog-dir /etc/atlas/catalog --manifest /etc/atlas/catalog/manifest.json --state /var/lib/atlas/rnmca-private/state.json --output /var/lib/atlas/rnmca-public/snapshot.json
