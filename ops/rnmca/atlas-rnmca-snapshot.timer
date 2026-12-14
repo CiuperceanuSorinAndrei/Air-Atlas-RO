@@ -1,0 +1,10 @@
+[Unit]
+Description=Run the Atlas RNMCA collector at six-hour intervals
+
+[Timer]
+OnBootSec=5min
+OnUnitInactiveSec=6h
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

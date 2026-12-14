@@ -135,17 +135,28 @@ def read_history(dsn, start, end):
     }
 
 
-def respond(dsn, dist, base, target):
+def respond(dsn, dist, base, target, rnmca_snapshot=None):
     parts = urlsplit(target)
     if parts.path == "/" and base != "/":
         return HTTPStatus.FOUND, "text/plain", b"", {"Location": base}
     if not parts.path.startswith(base):
         raise FileNotFoundError
     route = parts.path[len(base) :]
+    if route == "rnmca-preview.json" and rnmca_snapshot is not None:
+        with rnmca_snapshot.open("rb") as snapshot:
+            body = snapshot.read(2_000_001)
+        if len(body) > 2_000_000:
+            raise Unavailable
+        return HTTPStatus.OK, "application/json", body, {}
     if route == "api/health":
-        connect(dsn).close()
+        if dsn:
+            connect(dsn).close()
+        elif rnmca_snapshot is None or not rnmca_snapshot.is_file():
+            raise Unavailable
         return HTTPStatus.OK, "application/json", b'{"status":"ok"}', {}
     if route == "api/history/dj1-no2":
+        if not dsn:
+            raise Unavailable
         document = read_history(dsn, *parse_window(parts.query))
         return HTTPStatus.OK, "application/json", json.dumps(document).encode(), {}
     if route.startswith("api/") or "\x00" in unquote(route):
@@ -161,7 +172,7 @@ def respond(dsn, dist, base, target):
     return HTTPStatus.OK, kind, path.read_bytes(), {}
 
 
-def handler_for(dsn, dist, base):
+def handler_for(dsn, dist, base, rnmca_snapshot=None):
     dist = dist.resolve()
 
     class Handler(BaseHTTPRequestHandler):
@@ -183,7 +194,7 @@ def handler_for(dsn, dist, base):
 
         def do_GET(self):
             try:
-                self.reply(*respond(dsn, dist, base, self.path))
+                self.reply(*respond(dsn, dist, base, self.path, rnmca_snapshot))
                 return
             except BadRequest:
                 status = HTTPStatus.BAD_REQUEST
@@ -220,14 +231,16 @@ def main():
     parser.add_argument("--port", type=int, default=8080)
     parser.add_argument("--dist", type=Path, default=Path("dist"))
     parser.add_argument("--base", default="/Air-Atlas-RO/")
+    parser.add_argument("--rnmca-snapshot", type=Path)
     args = parser.parse_args()
     dsn = os.environ.get("ATLAS_HISTORY_DSN")
-    if not dsn:
-        parser.error("ATLAS_HISTORY_DSN is required.")
+    if not dsn and not args.rnmca_snapshot:
+        parser.error("Set ATLAS_HISTORY_DSN or --rnmca-snapshot.")
     if not args.base.startswith("/") or not args.base.endswith("/"):
         parser.error("--base must start and end with a slash.")
     server = ThreadingHTTPServer(
-        (args.host, args.port), handler_for(dsn, args.dist, args.base)
+        (args.host, args.port),
+        handler_for(dsn, args.dist, args.base, args.rnmca_snapshot),
     )
     server.daemon_threads = True
     with server:
