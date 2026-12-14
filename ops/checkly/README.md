@@ -4,6 +4,7 @@ Managed as standalone Checkly checks through the official MCP server. No Checkly
 
 - `Atlas Refresh` (`4846df0d-497f-4008-8b3a-c31754cda413`): hourly POST to `refresh-eea.yml/dispatches`, `main`, GitHub API version `2026-03-10`, expected status 200. Authorization references the account secret `ATLAS_GITHUB_TOKEN`.
 - `Atlas served data` (`edbbcb9b-a4a3-4dae-a613-5b5ea83dd42e`): public JSON every 15 minutes, maximum ingestion age strictly under two hours and at least one measurement strictly under six hours. Checks import summary, timestamps, observation identity and duplicate station/pollutant pairs; canonical source/schema validation remains in the existing Python publication pipeline.
+- `Atlas RNMCA snapshot` (not yet created in Checkly): public `rnmca-preview.json` every 30 minutes, capture at most nine hours old and newest measurement at most eleven hours old, valid unique station inventory. `rnmca-snapshot.check.js` is its source and `rnmca-snapshot.json` its configuration reference; about 1,490 additional runs per 31-day month.
 - Both checks use Frankfurt and London in round-robin mode, no retries, and the existing owner email channel for failure/recovery alerts. Explicit per-check settings alert on the first failure with zero reminders during a continuing incident. TLS verification stays enabled.
 - Baseline usage: 3,720 check runs per 31-day month. Do not add parallel dispatches or retries to the POST check: a lost response can follow an accepted dispatch.
 

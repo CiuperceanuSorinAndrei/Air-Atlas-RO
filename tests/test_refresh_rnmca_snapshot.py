@@ -1,11 +1,12 @@
 import json
 from datetime import timedelta
+from http.client import IncompleteRead
 from urllib.error import HTTPError
 
 import pytest
 
 from scripts.check_rnmca_snapshot import assess
-from scripts.refresh_rnmca_snapshot import refresh
+from scripts.refresh_rnmca_snapshot import complete, refresh, reserve
 from tests.test_build_rnmca_preview import network, reading, snapshot, station, time
 
 
@@ -81,17 +82,68 @@ def test_empty_provider_window_keeps_local_snapshot(tmp_path):
     assert public.read_bytes() == before
 
 
+def served_station(sid, hour):
+    return {
+        "id": sid,
+        "code": f"S-{sid}",
+        "name": f"Station {sid}",
+        "latitude": 45.0,
+        "longitude": 25.0,
+        "networkLabel": "",
+        "providerHour": hour and hour.isoformat(),
+        "readings": [{"pollutant": "NO2", "unit": "µg/m³", "value": 5}] if hour else [],
+        "retained": False,
+    }
+
+
 def test_monitor_distinguishes_capture_age_and_measurement_age():
     report = {
         "capturedAt": time(9).isoformat(),
-        "stations": [{"id": 1, "providerHour": time(8).isoformat()}],
+        "stations": [served_station(1, time(8)), served_station(2, None)],
     }
-    assert assess(report, time(16))["stationsWithData"] == 1
+    assert assess(report, time(18))["stationsWithData"] == 1
     with pytest.raises(ValueError, match="capture is stale"):
-        assess(report, time(16, 1))
-    report["capturedAt"] = time(16, 1).isoformat()
+        assess(report, time(18, 1))
+    assert assess(report, time(18, 1), fresh=False)["latestHour"] == time(8).isoformat()
+    report["capturedAt"] = time(19).isoformat()
+    assert assess(report, time(19))["capturedAt"] == time(19).isoformat()
+    report["capturedAt"] = time(19, 1).isoformat()
     with pytest.raises(ValueError, match="no recent measurement"):
-        assess(report, time(16, 1))
+        assess(report, time(19, 1))
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [
+        lambda report: report["stations"].append(served_station(1, None)),
+        lambda report: report["stations"][0].pop("name"),
+        lambda report: report["stations"][0].update(latitude=float("nan")),
+        lambda report: report["stations"][0].update(providerHour=""),
+        lambda report: report["stations"][0].update(readings=[]),
+        lambda report: report["stations"][0].update(retained="no"),
+        lambda report: report["stations"][0]["readings"][0].update(value=None),
+        lambda report: report["stations"][1].update(readings=[{}]),
+        lambda report: report.update(capturedAt="2026-12-09T09:00:00"),
+        lambda report: report.update(stations={}),
+    ],
+)
+def test_monitor_rejects_snapshots_the_map_cannot_render(damage):
+    report = {
+        "capturedAt": time(9).isoformat(),
+        "stations": [served_station(1, time(8)), served_station(2, None)],
+    }
+    assess(report, time(9), fresh=False)
+    damage(report)
+    with pytest.raises((ValueError, KeyError, TypeError)):
+        assess(report, time(9), fresh=False)
+
+
+def test_reservation_refuses_an_unknown_collector_status(tmp_path):
+    state = tmp_path / "state.json"
+    state.write_text(json.dumps({"lastAttempt": time(3).isoformat(), "status": "odd"}))
+    with pytest.raises(ValueError, match="Unknown RNMCA collector status"):
+        reserve(state, time(12), "run-1")
+    assert json.loads(state.read_text())["status"] == "odd"
 
 
 def test_fetch_requests_gzip_and_limits_decompressed_body(monkeypatch):
@@ -123,3 +175,59 @@ def test_fetch_requests_gzip_and_limits_decompressed_body(monkeypatch):
     monkeypatch.setattr(worker, "build_opener", lambda _: opener)
     with pytest.raises(ValueError, match="response is too large"):
         worker.fetch_network()
+
+
+def test_reservation_precedes_the_request_and_binds_its_completion(tmp_path):
+    state, public = tmp_path / "state.json", tmp_path / "snapshot.json"
+    catalog = network(1)
+    calls = []
+
+    def fetch():
+        calls.append(json.loads(state.read_bytes())["status"])
+        return snapshot(station(1, (9, [reading(5)]))), time(9, 6), "first"
+
+    assert reserve(state, time(9, 5), "run-1") == {"action": "uninitialized"}
+    refresh(state, public, catalog, time(3, 5), seed=time(3, 5))
+    assert reserve(state, time(9, 4), "run-1")["action"] == "skipped"
+    reserved = reserve(state, time(9, 5), "run-1")
+    assert (reserved["action"], reserved["status"]) == ("reserved", "attempted")
+    with pytest.raises(ValueError, match="No matching RNMCA reservation"):
+        complete(state, public, catalog, "run-2", fetch)
+    assert complete(state, public, catalog, "run-1", fetch)["status"] == "succeeded"
+    with pytest.raises(ValueError, match="No matching RNMCA reservation"):
+        complete(state, public, catalog, "run-1", fetch)
+    assert calls == ["attempted"]
+    assert reserve(state, time(15, 4), "run-3")["action"] == "skipped"
+
+
+def test_unresolved_reservation_pauses_until_an_explicit_resume(tmp_path):
+    state, public = tmp_path / "state.json", tmp_path / "snapshot.json"
+    catalog = network(1)
+    refresh(state, public, catalog, time(3, 5), seed=time(3, 5))
+    assert reserve(state, time(9, 5), "run-1")["action"] == "reserved"
+    entered = reserve(state, time(15, 6), "run-2")
+    assert (entered["action"], entered["reason"]) == (
+        "pause-entered",
+        "unresolved-reservation",
+    )
+    assert reserve(state, time(23), "run-3")["action"] == "paused"
+    with pytest.raises(ValueError, match="No matching RNMCA reservation"):
+        complete(state, public, catalog, "run-1", pytest.fail)
+    assert refresh(state, public, catalog, time(23), resume=True)["status"] == "ready"
+    assert "reservation" not in json.loads(state.read_bytes())
+    assert reserve(state, time(23, 1), "run-4")["action"] == "reserved"
+
+
+def test_incomplete_http_response_is_a_recorded_failure(tmp_path):
+    state, public = tmp_path / "state.json", tmp_path / "snapshot.json"
+    public.write_bytes(b"protected existing snapshot")
+    refresh(state, public, network(1), time(3, 5), seed=time(3, 5))
+    reserve(state, time(9, 5), "run-1")
+
+    def broken():
+        raise IncompleteRead(b"partial")
+
+    result = complete(state, public, network(1), "run-1", broken)
+    assert (result["status"], result["reason"]) == ("failed", "IncompleteRead")
+    assert public.read_bytes() == b"protected existing snapshot"
+    assert reserve(state, time(15, 4), "run-2")["action"] == "skipped"

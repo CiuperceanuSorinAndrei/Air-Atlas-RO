@@ -1,0 +1,30 @@
+{
+  "name": "Atlas RNMCA snapshot",
+  "activated": true,
+  "frequency": 30,
+  "locations": [
+    "eu-central-1",
+    "eu-west-2"
+  ],
+  "runParallel": false,
+  "doubleCheck": false,
+  "retryStrategy": null,
+  "runtimeId": "2026.04",
+  "tags": [
+    "atlas"
+  ],
+  "alertChannelSubscriptions": [
+    {
+      "alertChannelId": 357384,
+      "activated": true
+    }
+  ],
+  "useGlobalAlertSettings": false,
+  "alertSettings": {
+    "escalationType": "RUN_BASED",
+    "runBasedEscalation": { "failedRunThreshold": 1 },
+    "reminders": { "amount": 0, "interval": 5 }
+  },
+  "description": "Public RNMCA snapshot: capture at most 9 hours old, newest measurement at most 11 hours old, valid station inventory.",
+  "scriptFile": "rnmca-snapshot.check.js"
+}

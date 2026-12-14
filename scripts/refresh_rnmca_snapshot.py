@@ -6,9 +6,11 @@ import hashlib
 import io
 import json
 import os
+import sys
 import tempfile
 import zlib
 from datetime import UTC, datetime, timedelta
+from http.client import HTTPException
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -32,7 +34,7 @@ def fetch_network():
         os.environ.get("RNMCA_USERNAME"),
         os.environ.get("RNMCA_PASSWORD"),
     )
-    if not username or not password:
+    if not (username or "").strip() or not (password or "").strip():
         raise ValueError(
             "Set RNMCA_USERNAME and RNMCA_PASSWORD in the worker environment."
         )
@@ -84,6 +86,49 @@ def write_state(path, state):
         os.close(directory)
 
 
+def attempt(state_path, state, output, catalog, fetch):
+    try:
+        data, captured, digest = fetch()
+        preview = update_preview(
+            output,
+            catalog,
+            data,
+            captured,
+            NETWORK_ID,
+            digest,
+            require_current=True,
+        )
+        state.update(
+            status="succeeded",
+            lastSuccess=preview["capturedAt"],
+            stations=len(preview["stations"]),
+            measuredStations=sum(
+                bool(s["providerHour"]) and not s["retained"]
+                for s in preview["stations"]
+            ),
+        )
+    except HTTPError as error:
+        print(f"RNMCA attempt failed: {error}", file=sys.stderr)
+        state.update(
+            status="operator-paused" if error.code in STOP_CODES else "failed",
+            reason=f"http-{error.code}",
+        )
+    except (
+        URLError,
+        HTTPException,
+        TimeoutError,
+        OSError,
+        ValueError,
+        KeyError,
+        TypeError,
+        AttributeError,
+    ) as error:
+        print(f"RNMCA attempt failed: {error}", file=sys.stderr)
+        state.update(status="failed", reason=type(error).__name__)
+    write_state(state_path, state)
+    return state
+
+
 def refresh(
     state_path, output, catalog, now, fetch=fetch_network, *, seed=None, resume=False
 ):
@@ -104,6 +149,7 @@ def refresh(
             if state["status"] != "operator-paused":
                 raise ValueError("Only a paused worker can be resumed.")
             state.update(status="ready", reason=None)
+            state.pop("reservation", None)
             write_state(state_path, state)
             return state
         if state["status"] == "operator-paused":
@@ -116,43 +162,50 @@ def refresh(
             }
 
         state.update(lastAttempt=now.isoformat(), status="attempted", reason=None)
+        state.pop("reservation", None)
         write_state(state_path, state)
-        try:
-            data, captured, digest = fetch()
-            preview = update_preview(
-                output,
-                catalog,
-                data,
-                captured,
-                NETWORK_ID,
-                digest,
-                require_current=True,
-            )
-            state.update(
-                status="succeeded",
-                lastSuccess=preview["capturedAt"],
-                stations=len(preview["stations"]),
-                measuredStations=sum(
-                    bool(s["providerHour"]) and not s["retained"]
-                    for s in preview["stations"]
-                ),
-            )
-        except HTTPError as error:
-            state.update(
-                status="operator-paused" if error.code in STOP_CODES else "failed",
-                reason=f"http-{error.code}",
-            )
-        except (
-            URLError,
-            TimeoutError,
-            OSError,
-            ValueError,
-            KeyError,
-            TypeError,
-        ) as error:
-            state.update(status="failed", reason=type(error).__name__)
+        return attempt(state_path, state, output, catalog, fetch)
+
+
+def reserve(state_path, now, reservation):
+    state_path.parent.mkdir(parents=True, exist_ok=True)
+    with state_path.with_suffix(".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if not state_path.exists():
+            return {"action": "uninitialized"}
+        state = json.loads(state_path.read_bytes())
+        if state["status"] == "operator-paused":
+            return {**state, "action": "paused"}
+        if state["status"] == "attempted":
+            state.update(status="operator-paused", reason="unresolved-reservation")
+            write_state(state_path, state)
+            return {**state, "action": "pause-entered"}
+        if state["status"] not in {"ready", "succeeded", "failed"}:
+            raise ValueError("Unknown RNMCA collector status.")
+        last_attempt = datetime.fromisoformat(state["lastAttempt"])
+        if now < last_attempt + MIN_INTERVAL:
+            return {
+                **state,
+                "action": "skipped",
+                "nextEarliest": (last_attempt + MIN_INTERVAL).isoformat(),
+            }
+        state.update(
+            lastAttempt=now.isoformat(),
+            status="attempted",
+            reason=None,
+            reservation=reservation,
+        )
         write_state(state_path, state)
-        return state
+        return {**state, "action": "reserved"}
+
+
+def complete(state_path, output, catalog, reservation, fetch=fetch_network):
+    with state_path.with_suffix(".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        state = json.loads(state_path.read_bytes())
+        if state["status"] != "attempted" or state.get("reservation") != reservation:
+            raise ValueError("No matching RNMCA reservation for this run.")
+        return attempt(state_path, state, output, catalog, fetch)
 
 
 def main():
@@ -166,17 +219,25 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--initialize-last-attempt", type=datetime.fromisoformat)
     mode.add_argument("--resume", action="store_true")
+    mode.add_argument("--reserve")
+    mode.add_argument("--complete")
     args = parser.parse_args()
     manifest = json.loads(args.manifest.read_bytes())
     catalog = load_capture(args.catalog_dir, "catalog", manifest["catalog"])
-    result = refresh(
-        args.state,
-        args.output,
-        catalog,
-        datetime.now(UTC),
-        seed=args.initialize_last_attempt,
-        resume=args.resume,
-    )
+    if args.reserve:
+        print(json.dumps(reserve(args.state, datetime.now(UTC), args.reserve)))
+        return 0
+    if args.complete:
+        result = complete(args.state, args.output, catalog, args.complete)
+    else:
+        result = refresh(
+            args.state,
+            args.output,
+            catalog,
+            datetime.now(UTC),
+            seed=args.initialize_last_attempt,
+            resume=args.resume,
+        )
     print(json.dumps(result, sort_keys=True))
     return 1 if result["status"] in {"failed", "operator-paused"} else 0
 

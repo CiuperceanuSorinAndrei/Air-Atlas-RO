@@ -7,6 +7,12 @@ on:
     workflows: [Refresh EEA observations]
     types: [completed]
   workflow_dispatch:
+    inputs:
+      mode:
+        description: Build and deploy the code, or redeploy the approved site with current data
+        type: choice
+        options: [build, data]
+        default: build
 
 permissions:
   contents: read
@@ -15,10 +21,11 @@ permissions:
 concurrency:
   group: github-pages
   cancel-in-progress: false
+  queue: max
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/main' && github.event_name != 'workflow_run'
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.mode != 'data'))
     runs-on: ubuntu-latest
     timeout-minutes: 20
     services:
@@ -61,12 +68,14 @@ jobs:
           path: dist
           retention-days: 90
           if-no-files-found: error
+      - name: Add the current RNMCA snapshot after the approved artifact
+        run: bash scripts/compose_rnmca_snapshot.sh dist
       - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5
         with:
           path: dist
   data:
-    if: github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main'
+    if: github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main') || (github.event_name == 'workflow_dispatch' && inputs.mode == 'data'))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -92,6 +101,8 @@ jobs:
         run: |
           uv run --locked python scripts/import_eea.py --check src/data/observations.json
           cp src/data/observations.json dist/observations.json
+      - name: Add the current RNMCA snapshot
+        run: bash scripts/compose_rnmca_snapshot.sh dist
       - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9
         with:

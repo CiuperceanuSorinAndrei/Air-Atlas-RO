@@ -1,0 +1,69 @@
+name: Refresh RNMCA snapshot
+
+on:
+  schedule:
+    - cron: '8,38 * * * *'
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Collect, initialize the state branch, or resume a paused collector
+        type: choice
+        options: [collect, initialize, resume]
+        default: collect
+      last-attempt:
+        description: ISO 8601 time of the last authenticated RNMCA request (initialize only)
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: refresh-rnmca
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  collect:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: rnmca
+      deployment: false
+    permissions:
+      contents: write
+    outputs:
+      updated: ${{ steps.finish.outputs.updated }}
+    env:
+      OPERATION: ${{ inputs.operation || 'collect' }}
+      LAST_ATTEMPT: ${{ inputs.last-attempt }}
+      HAS_CREDENTIALS: ${{ secrets.RNMCA_USERNAME != '' && secrets.RNMCA_PASSWORD != '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: main
+      - name: Read the state and reserve an attempt before any request
+        id: prepare
+        run: bash scripts/refresh_rnmca.sh prepare
+      - name: Request the national RNMCA window
+        if: steps.prepare.outputs.action == 'reserved'
+        env:
+          RNMCA_USERNAME: ${{ secrets.RNMCA_USERNAME }}
+          RNMCA_PASSWORD: ${{ secrets.RNMCA_PASSWORD }}
+        run: bash scripts/refresh_rnmca.sh call
+      - name: Persist the attempt result
+        id: finish
+        if: always() && steps.prepare.outputs.action == 'reserved'
+        run: bash scripts/refresh_rnmca.sh finish
+  deploy:
+    needs: collect
+    if: needs.collect.outputs.updated == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Request a data-only Pages deployment
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run deploy-pages.yml --repo "$GITHUB_REPOSITORY" --ref main -f mode=data

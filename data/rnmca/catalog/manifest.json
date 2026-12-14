@@ -1,0 +1,9 @@
+{
+  "catalog": {
+    "archive": "catalog.json.gz",
+    "capturedAt": "2026-12-09T03:04:36+00:00",
+    "sha256": "976e227a6da81fb58f31a229c4c33ecaa666124f57302f625b67a77bd5dbf189",
+    "status": 200,
+    "url": "https://calitateaer.ro:8443/airquality/simplified/config/all?lastReceivedVersion=0"
+  }
+}
