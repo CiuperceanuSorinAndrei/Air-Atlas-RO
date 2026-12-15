@@ -132,3 +132,20 @@ def test_rejects_replayed_older_conflicting_and_partial_captures_without_overwri
             output, catalog, snapshot(station(1, (4, []))), time(4, 5), 25001, "partial"
         )
     assert output.read_bytes() == original
+
+
+def test_inventory_mismatch_names_the_missing_and_unexpected_stations():
+    data = snapshot(station(1, (3, [])), station(4, (3, [])), station(5, (3, [])))
+    data["locationsData"][2].pop("locationCode")
+    with pytest.raises(ValueError) as failure:
+        build_preview(network(1, 2, 3), data, time(3, 5), 25001)
+    assert str(failure.value) == (
+        "RNMCA capture does not match the active station inventory: "
+        "2 missing ['S-2', 'S-3'], 2 unexpected ['None (5)', 'S-4 (4)']."
+    )
+    many = network(*range(1, 31))
+    with pytest.raises(
+        ValueError, match=r"29 missing \[.*'S-28'\], 0 unexpected \[\]"
+    ) as failure:
+        build_preview(many, snapshot(station(1, (3, []))), time(3, 5), 25001)
+    assert "'S-29'" not in str(failure.value)
