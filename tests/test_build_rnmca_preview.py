@@ -149,3 +149,8 @@ def test_inventory_mismatch_names_the_missing_and_unexpected_stations():
     ) as failure:
         build_preview(many, snapshot(station(1, (3, []))), time(3, 5), 25001)
     assert "'S-29'" not in str(failure.value)
+    verbose = snapshot(station(1, (3, [])), station(9, (3, [])))
+    verbose["locationsData"][1]["locationCode"] = "x" * 500
+    with pytest.raises(ValueError, match="1 unexpected") as failure:
+        build_preview(network(1), verbose, time(3, 5), 25001)
+    assert len(str(failure.value)) < 200

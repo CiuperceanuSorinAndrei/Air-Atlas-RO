@@ -121,7 +121,7 @@ def build_preview(catalog, data, captured_at, network_id, previous=None):
     if set(active) != set(returned):
         missing = sorted(active[sid]["code"] for sid in set(active) - set(returned))
         unexpected = sorted(
-            f"{returned[sid].get('locationCode')} ({sid})"
+            f"{returned[sid].get('locationCode')} ({sid})"[:60]
             for sid in set(returned) - set(active)
         )
         raise ValueError(
