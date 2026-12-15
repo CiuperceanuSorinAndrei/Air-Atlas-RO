@@ -119,7 +119,16 @@ def build_preview(catalog, data, captured_at, network_id, previous=None):
     )
     returned = unique_by(data["locationsData"], "locationId")
     if set(active) != set(returned):
-        raise ValueError("RNMCA capture does not match the active station inventory.")
+        missing = sorted(active[sid]["code"] for sid in set(active) - set(returned))
+        unexpected = sorted(
+            f"{returned[sid].get('locationCode')} ({sid})"[:60]
+            for sid in set(returned) - set(active)
+        )
+        raise ValueError(
+            "RNMCA capture does not match the active station inventory: "
+            f"{len(missing)} missing {missing[:20]}, "
+            f"{len(unexpected)} unexpected {unexpected[:20]}."
+        )
     output = []
     for station_id, station in active.items():
         location = returned[station_id]
