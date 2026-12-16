@@ -391,6 +391,22 @@ def test_resume_after_one_rate_limit_succeeds_and_restores_the_hourly_rate(tmp_p
     assert site.requests() == ["429"]
 
 
+def test_resume_is_refused_without_a_pause_and_without_a_state(tmp_path):
+    site = Site(tmp_path)
+    _, result, outputs = site.prepare("no-state", OPERATION="resume")
+    assert result.returncode != 0 and outputs == {}
+    assert subprocess.run(
+        ["git", "rev-parse", "--verify", "-q", "rnmca-state"], cwd=site.store
+    ).returncode
+    site.initialize(7)
+    head = site.head()
+    _, result, outputs = site.prepare("not-paused", OPERATION="resume")
+    assert result.returncode != 0 and outputs == {}
+    assert "Only a paused or rate-limited worker" in result.stderr
+    assert site.head() == head
+    assert site.requests() == []
+
+
 def test_blank_reservation_on_the_command_line_makes_no_request(tmp_path):
     site = Site(tmp_path)
     site.initialize(7)
