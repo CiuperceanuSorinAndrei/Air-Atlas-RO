@@ -32,12 +32,15 @@ class Response(io.BytesIO):
 
 class Opener:
     def open(self, request, timeout):
+        catalog = "/config/all" in request.full_url
         with open(os.environ["RNMCA_STUB_CALLS"], "a") as calls:
-            calls.write(mode + "\\n")
+            calls.write(("catalog" if catalog else mode) + "\\n")
         if not request.get_header("Authorization").startswith("Basic "):
             raise AssertionError("missing credentials")
         if mode != "measured":
             raise HTTPError(request.full_url, int(mode), "stub", {}, None)
+        if catalog:
+            return Response(gzip.compress(os.environ["RNMCA_STUB_CATALOG"].encode()))
         hour = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
         values = [json.loads(os.environ["RNMCA_STUB_READING"])]
         row = {"dateTime": (hour - timedelta(hours=1)).isoformat()}
@@ -149,6 +152,18 @@ class Site:
         assert called.returncode == 0
         assert "secret" not in called.stdout + called.stderr
         return work, *self.run("refresh_rnmca.sh", "finish", work=work)
+
+    def rewind(self, hours):
+        work = self.runner(f"rewind-{self.runs}")
+        self.run("rnmca_state.sh", "load", str(work / "state"), work=work)
+        path = work / "state/state.json"
+        state = json.loads(path.read_text())
+        state["lastAttempt"] = (datetime.now(UTC) - timedelta(hours=hours)).isoformat()
+        path.write_text(json.dumps(state))
+        result, _ = self.run(
+            "rnmca_state.sh", "push", str(work / "state"), "rewind", work=work
+        )
+        assert result.returncode == 0
 
     def head(self):
         return self.git("rev-parse", "--verify", "-q", "rnmca-state", cwd=self.store)
@@ -272,6 +287,60 @@ def test_unknown_station_is_recorded_without_blocking_the_capture(tmp_path):
     unexpected = [{"code": "S-9", "id": 9}]
     assert site.stored()["drift"] == {"missing": [], "unexpected": unexpected}
     assert [s["code"] for s in site.stored("snapshot.json")["stations"]] == ["S-1"]
+
+
+def test_unknown_station_is_added_from_the_catalog_within_the_same_budget(tmp_path):
+    site = Site(tmp_path)
+    site.initialize(7)
+    site.cycle("first", "measured", RNMCA_STUB_EXTRA="1")
+    _, result, outputs = site.prepare("early")
+    assert (result.returncode, outputs) == (0, {"action": "skipped"})
+    site.rewind(7)
+    offered = network(1, 9)
+    offered["userConfiguration"]["networks"][0]["locations"][1]["altitude"] = 300
+    _, result, outputs = site.cycle(
+        "second", "measured", RNMCA_STUB_CATALOG=json.dumps(offered)
+    )
+    assert (result.returncode, outputs) == (0, {})
+    assert "::notice::The RNMCA catalog gained stations" in result.stdout
+    state = site.stored()
+    assert (state["status"], state["kind"]) == ("succeeded", "catalog")
+    assert state["catalogRefresh"]["adopted"] == ["S-9"]
+    added = site.stored("catalog-additions.json")
+    assert [row["code"] for row in added] == ["S-9"] and "altitude" not in added[0]
+    assert [s["code"] for s in site.stored("snapshot.json")["stations"]] == ["S-1"]
+    _, result, outputs = site.prepare("soon")
+    assert (result.returncode, outputs) == (0, {"action": "skipped"})
+    site.rewind(7)
+    _, result, outputs = site.cycle("third", "measured", RNMCA_STUB_EXTRA="1")
+    assert (result.returncode, outputs) == (0, {"updated": "true"})
+    assert "drift" not in site.stored() and site.stored()["kind"] == "data"
+    assert [s["code"] for s in site.stored("snapshot.json")["stations"]] == [
+        "S-1",
+        "S-9",
+    ]
+    assert site.stored("catalog-additions.json") == added
+    assert site.requests() == ["measured", "catalog", "measured"]
+
+
+def test_catalog_without_the_station_fails_loudly_and_yields_to_data(tmp_path):
+    site = Site(tmp_path)
+    site.initialize(7)
+    site.cycle("first", "measured", RNMCA_STUB_EXTRA="1")
+    site.rewind(7)
+    _, result, outputs = site.cycle(
+        "second", "measured", RNMCA_STUB_CATALOG=json.dumps(network(1))
+    )
+    assert result.returncode == 1 and outputs == {}
+    assert (site.stored()["status"], site.stored()["kind"]) == ("failed", "catalog")
+    assert "catalog-additions.json" not in site.git(
+        "ls-tree", "--name-only", "rnmca-state", cwd=site.store
+    )
+    site.rewind(7)
+    _, result, outputs = site.cycle("third", "measured", RNMCA_STUB_EXTRA="1")
+    assert (result.returncode, outputs) == (0, {"updated": "true"})
+    assert site.stored()["kind"] == "data"
+    assert site.requests() == ["measured", "catalog", "measured"]
 
 
 @pytest.mark.parametrize("code", ["401", "403", "429"])

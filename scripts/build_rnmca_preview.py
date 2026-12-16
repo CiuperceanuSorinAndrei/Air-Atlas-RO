@@ -33,7 +33,7 @@ def stations(network):
         "Agentia pentru Protectia Mediului "
     )
     for station in network.get("locations", []):
-        yield {**station, "networkLabel": label}
+        yield {"networkLabel": label, **station}
     for child in network.get("subNetworks", []):
         yield from stations(child)
 

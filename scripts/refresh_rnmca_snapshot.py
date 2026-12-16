@@ -16,10 +16,15 @@ from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from scripts.build_rnmca_preview import capture_drift, load_capture, update_preview
+from scripts.rnmca_catalog import adopt, read_additions, with_additions
 
 NETWORK_ID = 25001
 ENDPOINT = f"https://calitateaer.ro:8443/airquality/simplified/data/recent/network?networkId={NETWORK_ID}&intervalCode=12h"
+CATALOG_ENDPOINT = (
+    "https://calitateaer.ro:8443/airquality/simplified/config/all?lastReceivedVersion=0"
+)
 MIN_INTERVAL = timedelta(hours=6)
+CATALOG_RETRY = timedelta(hours=24)
 STOP_CODES = {401, 403, 429}
 MAX_RESPONSE_BYTES = 16_000_000
 
@@ -29,7 +34,7 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def fetch_network():
+def download(url):
     username, password = (
         os.environ.get("RNMCA_USERNAME"),
         os.environ.get("RNMCA_PASSWORD"),
@@ -40,7 +45,7 @@ def fetch_network():
         )
     token = base64.b64encode(f"{username}:{password}".encode()).decode("ascii")
     request = Request(
-        ENDPOINT,
+        url,
         headers={
             "Authorization": f"Basic {token}",
             "Accept": "application/json",
@@ -66,6 +71,14 @@ def fetch_network():
     return json.loads(raw), captured, hashlib.sha256(raw).hexdigest()
 
 
+def fetch_network():
+    return download(ENDPOINT)
+
+
+def fetch_catalog():
+    return download(CATALOG_ENDPOINT)
+
+
 def write_state(path, state):
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(
@@ -86,8 +99,33 @@ def write_state(path, state):
         os.close(directory)
 
 
-def attempt(state_path, state, output, catalog, fetch):
+def record(state_path, state, work):
     try:
+        work()
+    except HTTPError as error:
+        print(f"RNMCA attempt failed: {error}", file=sys.stderr)
+        state.update(
+            status="operator-paused" if error.code in STOP_CODES else "failed",
+            reason=f"http-{error.code}",
+        )
+    except (
+        URLError,
+        HTTPException,
+        TimeoutError,
+        OSError,
+        ValueError,
+        KeyError,
+        TypeError,
+        AttributeError,
+    ) as error:
+        print(f"RNMCA attempt failed: {error}", file=sys.stderr)
+        state.update(status="failed", reason=type(error).__name__)
+    write_state(state_path, state)
+    return state
+
+
+def attempt(state_path, state, output, catalog, fetch):
+    def capture():
         data, captured, digest = fetch()
         drift = capture_drift(catalog, data, captured, NETWORK_ID)
         preview = update_preview(
@@ -113,26 +151,39 @@ def attempt(state_path, state, output, catalog, fetch):
             print(f"RNMCA inventory drift: {json.dumps(drift)}", file=sys.stderr)
         else:
             state.pop("drift", None)
-    except HTTPError as error:
-        print(f"RNMCA attempt failed: {error}", file=sys.stderr)
-        state.update(
-            status="operator-paused" if error.code in STOP_CODES else "failed",
-            reason=f"http-{error.code}",
-        )
-    except (
-        URLError,
-        HTTPException,
-        TimeoutError,
-        OSError,
-        ValueError,
-        KeyError,
-        TypeError,
-        AttributeError,
-    ) as error:
-        print(f"RNMCA attempt failed: {error}", file=sys.stderr)
-        state.update(status="failed", reason=type(error).__name__)
-    write_state(state_path, state)
-    return state
+
+    return record(state_path, state, capture)
+
+
+def attempt_catalog(state_path, state, additions, catalog, fetch):
+    def extend():
+        fetched = fetch()[0]
+        wanted = state["drift"]["unexpected"]
+        added, rejected = adopt(catalog, fetched, wanted, NETWORK_ID)
+        if rejected:
+            print(f"RNMCA catalog entries not adopted: {rejected}", file=sys.stderr)
+        if not added:
+            raise ValueError("The RNMCA catalog offers none of the unknown stations.")
+        write_state(additions, [*read_additions(additions), *added])
+        state.update(status="succeeded")
+        state["catalogRefresh"]["adopted"] = [row["code"] for row in added]
+        print(f"RNMCA catalog stations adopted: {state['catalogRefresh']['adopted']}")
+
+    return record(state_path, state, extend)
+
+
+def catalog_due(state, now):
+    unexpected = (state.get("drift") or {}).get("unexpected")
+    if not unexpected:
+        return None
+    signature = sorted(str(row["id"]) for row in unexpected)
+    earlier = state.get("catalogRefresh") or {}
+    if earlier.get("signature") != signature:
+        return {"signature": signature, "attempts": 1}
+    retry = datetime.fromisoformat(earlier["lastAttempt"]) + CATALOG_RETRY
+    if earlier["attempts"] < 2 and now >= retry:
+        return {"signature": signature, "attempts": 2}
+    return None
 
 
 def refresh(
@@ -195,22 +246,40 @@ def reserve(state_path, now, reservation):
                 "action": "skipped",
                 "nextEarliest": (last_attempt + MIN_INTERVAL).isoformat(),
             }
+        refresh_catalog = catalog_due(state, now)
         state.update(
             lastAttempt=now.isoformat(),
             status="attempted",
             reason=None,
             reservation=reservation,
+            kind="catalog" if refresh_catalog else "data",
         )
+        if refresh_catalog:
+            state["catalogRefresh"] = {
+                **refresh_catalog,
+                "lastAttempt": now.isoformat(),
+            }
         write_state(state_path, state)
         return {**state, "action": "reserved"}
 
 
-def complete(state_path, output, catalog, reservation, fetch=fetch_network):
+def complete(
+    state_path,
+    output,
+    catalog,
+    reservation,
+    fetch=fetch_network,
+    *,
+    additions=None,
+    catalog_fetch=fetch_catalog,
+):
     with state_path.with_suffix(".lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         state = json.loads(state_path.read_bytes())
         if state["status"] != "attempted" or state.get("reservation") != reservation:
             raise ValueError("No matching RNMCA reservation for this run.")
+        if state.get("kind") == "catalog":
+            return attempt_catalog(state_path, state, additions, catalog, catalog_fetch)
         return attempt(state_path, state, output, catalog, fetch)
 
 
@@ -222,6 +291,7 @@ def main():
     parser.add_argument("--manifest", type=Path, required=True)
     parser.add_argument("--state", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--additions", type=Path)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--initialize-last-attempt", type=datetime.fromisoformat)
     mode.add_argument("--resume", action="store_true")
@@ -229,12 +299,18 @@ def main():
     mode.add_argument("--complete")
     args = parser.parse_args()
     manifest = json.loads(args.manifest.read_bytes())
-    catalog = load_capture(args.catalog_dir, "catalog", manifest["catalog"])
+    catalog = with_additions(
+        load_capture(args.catalog_dir, "catalog", manifest["catalog"]),
+        read_additions(args.additions),
+        NETWORK_ID,
+    )
     if args.reserve:
         print(json.dumps(reserve(args.state, datetime.now(UTC), args.reserve)))
         return 0
     if args.complete:
-        result = complete(args.state, args.output, catalog, args.complete)
+        result = complete(
+            args.state, args.output, catalog, args.complete, additions=args.additions
+        )
     else:
         result = refresh(
             args.state,
