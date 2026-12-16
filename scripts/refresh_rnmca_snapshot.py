@@ -193,7 +193,8 @@ def catalog_due(state, now):
     if not pending:
         return None
     counted = {sid: tried.get(sid, 0) + 1 for sid in pending}
-    return {**earlier, "tried": {**tried, **counted}}
+    kept = {key: value for key, value in earlier.items() if key != "adopted"}
+    return {**kept, "tried": {**tried, **counted}}
 
 
 def refresh(

@@ -177,6 +177,26 @@ def test_unknown_station_spends_the_next_slot_on_the_catalog_and_then_appears(tm
         "S-1",
         "S-9",
     ]
+    reserve(state, later(18), "run-3")
+    moment = later(18)
+    wider = snapshot(*(station(sid, (moment.hour, [reading(5)])) for sid in (1, 9, 7)))
+    complete(state, public, merged, "run-3", lambda: (wider, moment, "c"))
+    assert reserve(state, later(24), "run-4")["kind"] == "data"
+    complete(state, public, merged, "run-4", lambda: (wider, later(24), "d"))
+    assert reserve(state, later(30), "run-5")["kind"] == "catalog"
+    result = complete(
+        state,
+        public,
+        merged,
+        "run-5",
+        pytest.fail,
+        additions=additions,
+        catalog_fetch=lambda: (offered(1, 9), later(30), "catalog"),
+    )
+    assert result["status"] == "failed"
+    assert result["catalogRefresh"]["adoptedIds"] == ["9"]
+    assert "adopted" not in result["catalogRefresh"]
+    assert [row["code"] for row in read_additions(additions)] == ["S-9"]
 
 
 def test_each_unknown_station_is_tried_twice_and_only_one_catalog_slot_a_day(tmp_path):
