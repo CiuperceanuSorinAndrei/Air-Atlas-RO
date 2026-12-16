@@ -299,3 +299,26 @@ def test_catalog_request_errors_follow_the_same_pause_rules(tmp_path, code, stat
     assert (result["status"], result["reason"]) == (status, f"http-{code}")
     assert result.get("reduced") == (True if code == 429 else None)
     assert not additions.exists()
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [{"id": "9"}, {"id": True}, {"id": 9.0}, {"endDate": ""}, {"networkLabel": None}],
+)
+def test_station_record_types_are_checked_directly(changes):
+    record = offered(9)["userConfiguration"]["networks"][0]["locations"][0]
+    valid = {**record, "networkLabel": "Maramures"}
+    assert reduce_station(valid)["id"] == 9
+    with pytest.raises(ValueError, match="invalid station record"):
+        reduce_station({**valid, **changes})
+
+
+def test_catalog_with_null_station_lists_is_read_as_empty():
+    document = network(1)
+    root = document["userConfiguration"]["networks"][0]
+    root.update(subNetworks=None)
+    document["userConfiguration"]["networks"].append(
+        {"id": 7, "locations": None, "subNetworks": None}
+    )
+    assert adopt(document, document, [], 25001) == ([], [])
+    assert with_additions(document, [], 7) == document

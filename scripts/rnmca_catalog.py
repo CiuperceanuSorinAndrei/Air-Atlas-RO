@@ -38,11 +38,14 @@ def reduce_station(station):
         and 43.5 <= reduced["latitude"] <= 48.5
         and 20.0 <= reduced["longitude"] <= 30.0
         and isinstance(reduced["startDate"], str)
-        and (reduced["endDate"] is None or isinstance(reduced["endDate"], str))
+        and (
+            reduced["endDate"] is None
+            or (isinstance(reduced["endDate"], str) and reduced["endDate"])
+        )
     ):
         raise ValueError("invalid station record")
     aware(reduced["startDate"])
-    if reduced["endDate"]:
+    if reduced["endDate"] is not None:
         aware(reduced["endDate"])
     return reduced
 

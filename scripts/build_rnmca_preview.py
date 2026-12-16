@@ -32,9 +32,9 @@ def stations(network):
     label = (network.get("description") or "").removeprefix(
         "Agentia pentru Protectia Mediului "
     )
-    for station in network.get("locations", []):
+    for station in network.get("locations") or []:
         yield {**station, "networkLabel": station.get("networkLabel") or label}
-    for child in network.get("subNetworks", []):
+    for child in network.get("subNetworks") or []:
         yield from stations(child)
 
 
