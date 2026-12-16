@@ -138,7 +138,7 @@ def drifted_state(tmp_path):
 
 def test_unknown_station_spends_the_next_slot_on_the_catalog_and_then_appears(tmp_path):
     state, public, additions = drifted_state(tmp_path)
-    assert reserve(state, later(5.9), "early")["action"] == "skipped"
+    assert reserve(state, time(9, 59), "early")["action"] == "skipped"
     reserved = reserve(state, later(6), "run-1")
     assert (reserved["action"], reserved["kind"]) == ("reserved", "catalog")
     result = complete(
@@ -155,7 +155,7 @@ def test_unknown_station_spends_the_next_slot_on_the_catalog_and_then_appears(tm
     assert result["lastSuccess"] == time(9, 6).isoformat()
     assert [row["code"] for row in read_additions(additions)] == ["S-9"]
     assert [s["code"] for s in json.loads(public.read_bytes())["stations"]] == ["S-1"]
-    assert reserve(state, later(11.9), "early")["action"] == "skipped"
+    assert reserve(state, time(15, 59), "early")["action"] == "skipped"
     reserved = reserve(state, later(12), "run-2")
     assert (reserved["action"], reserved["kind"]) == ("reserved", "data")
     merged = with_additions(network(1), read_additions(additions), 25001)
@@ -277,7 +277,9 @@ def test_adopted_station_that_is_not_active_yet_is_not_requested_again(tmp_path)
         assert result["drift"]["unexpected"] == UNKNOWN
 
 
-@pytest.mark.parametrize("code,status", [(429, "operator-paused"), (503, "failed")])
+@pytest.mark.parametrize(
+    "code,status", [(403, "operator-paused"), (429, "failed"), (503, "failed")]
+)
 def test_catalog_request_errors_follow_the_same_pause_rules(tmp_path, code, status):
     state, public, additions = drifted_state(tmp_path)
     reserve(state, later(6), "run-1")
@@ -295,4 +297,5 @@ def test_catalog_request_errors_follow_the_same_pause_rules(tmp_path, code, stat
         catalog_fetch=refused,
     )
     assert (result["status"], result["reason"]) == (status, f"http-{code}")
+    assert result.get("reduced") == (True if code == 429 else None)
     assert not additions.exists()

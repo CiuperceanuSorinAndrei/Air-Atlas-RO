@@ -159,6 +159,8 @@ class Site:
         path = work / "state/state.json"
         state = json.loads(path.read_text())
         state["lastAttempt"] = (datetime.now(UTC) - timedelta(hours=hours)).isoformat()
+        if "notBefore" in state:
+            state["notBefore"] = state["lastAttempt"]
         path.write_text(json.dumps(state))
         result, _ = self.run(
             "rnmca_state.sh", "push", str(work / "state"), "rewind", work=work
@@ -215,7 +217,7 @@ def test_missing_credentials_stop_before_any_reservation(tmp_path):
 
 def test_budget_skipped_tick_changes_nothing_and_requests_no_deploy(tmp_path):
     site = Site(tmp_path)
-    site.initialize(1)
+    site.initialize(0)
     head = site.head()
     _, result, outputs = site.prepare("tick")
     assert (result.returncode, outputs) == (0, {"action": "skipped"})
@@ -343,7 +345,37 @@ def test_catalog_without_the_station_fails_loudly_and_yields_to_data(tmp_path):
     assert site.requests() == ["measured", "catalog", "measured"]
 
 
-@pytest.mark.parametrize("code", ["401", "403", "429"])
+def test_rate_limit_falls_back_to_six_hours_and_pauses_the_second_time(tmp_path):
+    site = Site(tmp_path)
+    site.initialize(7)
+    _, result, outputs = site.cycle("limited", "429")
+    assert result.returncode == 1 and outputs == {}
+    state = site.stored()
+    assert (state["status"], state["reason"]) == ("failed", "http-429")
+    hold = datetime.fromisoformat(state["notBefore"]) - datetime.fromisoformat(
+        state["lastAttempt"]
+    )
+    assert state["reduced"] is True and hold == timedelta(hours=6)
+    site.rewind(5)
+    _, result, outputs = site.prepare("early")
+    assert (result.returncode, outputs) == (0, {"action": "skipped"})
+    assert "::warning::RNMCA limited the request rate" in result.stdout
+    site.rewind(7)
+    _, result, outputs = site.cycle("slow", "measured")
+    assert (result.returncode, outputs) == (0, {"updated": "true"})
+    assert site.stored()["reduced"] is True
+    site.rewind(7)
+    _, result, outputs = site.cycle("again", "429")
+    assert result.returncode == 1 and outputs == {}
+    assert site.stored()["status"] == "operator-paused"
+    _, result, outputs = site.prepare("resume", OPERATION="resume")
+    assert (result.returncode, outputs) == (0, {"action": "resumed"})
+    resumed = site.stored()
+    assert resumed["status"] == "ready" and "reduced" not in resumed
+    assert site.requests() == ["429", "measured", "429"]
+
+
+@pytest.mark.parametrize("code", ["401", "403"])
 def test_pause_reaches_the_branch_and_resume_keeps_the_budget(tmp_path, code):
     site = Site(tmp_path)
     site.initialize(7)

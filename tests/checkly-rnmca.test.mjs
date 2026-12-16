@@ -14,13 +14,13 @@ const snapshot = (captureAge, measurementAge) => ({
     {id: 2, providerHour: null}
   ]
 });
-test('Checkly RNMCA monitor applies the nine and eleven hour limits exactly', () => {
-  for (const [captureAge, expected] of [[0, true], [9 * hour, true], [9 * hour + 1, false], [-1, false]]) {
+test('Checkly RNMCA monitor applies the four and six hour limits exactly', () => {
+  for (const [captureAge, expected] of [[0, true], [4 * hour, true], [4 * hour + 1, false], [-1, false]]) {
     const report = context.assessRnmcaSnapshot(snapshot(captureAge, Math.max(captureAge, 0) + hour), now);
     assert.equal(report.capture_is_recent, expected);
     assert.equal(report.capture_age_hours, captureAge / hour);
   }
-  for (const [measurementAge, expected] of [[hour, true], [11 * hour, true], [11 * hour + 1, false]]) {
+  for (const [measurementAge, expected] of [[hour, true], [6 * hour, true], [6 * hour + 1, false]]) {
     const report = context.assessRnmcaSnapshot(snapshot(0, measurementAge), now);
     assert.equal(report.measurement_is_recent, expected);
     assert.equal(report.stations, 2);

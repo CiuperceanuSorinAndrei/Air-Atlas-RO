@@ -10,33 +10,71 @@ from scripts.refresh_rnmca_snapshot import complete, refresh, reserve
 from tests.test_build_rnmca_preview import network, reading, snapshot, station, time
 
 
-def test_budget_success_and_restart_pause(tmp_path):
+def test_one_request_per_clock_hour_then_rate_limit_fallback_and_pause(tmp_path):
     state, public = tmp_path / "private/state.json", tmp_path / "public/snapshot.json"
     catalog = network(1)
     calls = []
 
     def fetch():
         calls.append("success")
-        return snapshot(station(1, (9, [reading(5)]))), time(9, 6), "first"
+        return snapshot(station(1, (3, [reading(5)]))), time(4, 1), "first"
 
     def limited():
         calls.append("limited")
         raise HTTPError("https://calitateaer.ro:8443", 429, "limited", {}, None)
 
     refresh(state, public, catalog, time(3, 5), seed=time(3, 5))
-    assert refresh(state, public, catalog, time(9, 4), fetch)["skipped"] == "budget"
-    assert refresh(state, public, catalog, time(9, 5), fetch)["status"] == "succeeded"
+    early = refresh(state, public, catalog, time(3, 59), fetch)
+    assert early["skipped"] == "budget"
+    assert early["nextEarliest"] == time(4).isoformat()
+    assert refresh(state, public, catalog, time(4), fetch)["status"] == "succeeded"
+    assert refresh(state, public, catalog, time(4, 59), fetch)["skipped"] == "budget"
     before = public.read_bytes()
-    assert (
-        refresh(state, public, catalog, time(15, 5), limited)["status"]
-        == "operator-paused"
-    )
+    first = refresh(state, public, catalog, time(5, 5), limited)
+    assert (first["status"], first["reason"]) == ("failed", "http-429")
+    assert (first["reduced"], first["notBefore"]) == (True, time(11, 5).isoformat())
+    assert refresh(state, public, catalog, time(11, 4), limited)["skipped"] == "budget"
+    second = refresh(state, public, catalog, time(11, 5), limited)
+    assert second["status"] == "operator-paused"
     assert (
         refresh(state, public, catalog, time(23), fetch)["status"] == "operator-paused"
     )
     assert public.read_bytes() == before
-    assert calls == ["success", "limited"]
-    assert json.loads(state.read_bytes())["lastSuccess"] == time(9, 6).isoformat()
+    assert calls == ["success", "limited", "limited"]
+    assert json.loads(state.read_bytes())["lastSuccess"] == time(4, 1).isoformat()
+    resumed = refresh(state, public, catalog, time(23, 1), resume=True)
+    assert resumed["status"] == "ready"
+    assert "reduced" not in resumed and "notBefore" not in resumed
+
+
+def test_half_hour_floor_and_reduced_rate_bound_the_next_request(tmp_path):
+    state, public = tmp_path / "state.json", tmp_path / "snapshot.json"
+    catalog = network(1)
+
+    def fetch():
+        return snapshot(station(1, (3, [reading(5)]))), time(5, 1), "first"
+
+    refresh(state, public, catalog, time(3, 45), seed=time(3, 45))
+    assert reserve(state, time(4, 14), "a")["nextEarliest"] == time(4, 15).isoformat()
+    assert reserve(state, time(4, 15), "a")["action"] == "reserved"
+    complete(state, public, catalog, "a", fetch)
+    assert reserve(state, time(4, 50), "b")["action"] == "skipped"
+    assert reserve(state, time(5), "b")["action"] == "reserved"
+
+    def later_limit():
+        headers = {"Retry-After": str(9 * 3600)}
+        raise HTTPError("https://calitateaer.ro:8443", 429, "limited", headers, None)
+
+    limited = complete(state, public, catalog, "b", later_limit)
+    assert limited["notBefore"] == time(14).isoformat()
+    assert reserve(state, time(13, 59), "c")["action"] == "skipped"
+    assert reserve(state, time(14), "c")["action"] == "reserved"
+    assert complete(state, public, catalog, "c", fetch)["status"] == "succeeded"
+    slow = reserve(state, time(19, 59), "d")
+    assert (slow["action"], slow["reduced"]) == ("skipped", True)
+    assert slow["nextEarliest"] == time(20).isoformat()
+    refresh(state, public, catalog, time(20), resume=True)
+    assert reserve(state, time(20), "e")["action"] == "reserved"
 
 
 @pytest.mark.parametrize("bad_status", [401, 403, 429, 503])
@@ -52,8 +90,10 @@ def test_first_failure_consumes_attempt_and_never_touches_snapshot(
         raise HTTPError("https://calitateaer.ro:8443", bad_status, "failure", {}, None)
 
     refresh(state, public, catalog, time(3, 5), seed=time(3, 5))
-    status = refresh(state, public, catalog, time(9, 5), fail)["status"]
-    assert status == ("failed" if bad_status == 503 else "operator-paused")
+    result = refresh(state, public, catalog, time(9, 5), fail)
+    paused = bad_status in (401, 403)
+    assert result["status"] == ("operator-paused" if paused else "failed")
+    assert result.get("reduced") == (True if bad_status == 429 else None)
     assert public.read_bytes() == b"protected existing snapshot"
     assert json.loads(state.read_bytes())["reason"] == f"http-{bad_status}"
 
@@ -101,15 +141,15 @@ def test_monitor_distinguishes_capture_age_and_measurement_age():
         "capturedAt": time(9).isoformat(),
         "stations": [served_station(1, time(8)), served_station(2, None)],
     }
-    assert assess(report, time(18))["stationsWithData"] == 1
+    assert assess(report, time(13))["stationsWithData"] == 1
     with pytest.raises(ValueError, match="capture is stale"):
-        assess(report, time(18, 1))
-    assert assess(report, time(18, 1), fresh=False)["latestHour"] == time(8).isoformat()
-    report["capturedAt"] = time(19).isoformat()
-    assert assess(report, time(19))["capturedAt"] == time(19).isoformat()
-    report["capturedAt"] = time(19, 1).isoformat()
+        assess(report, time(13, 1))
+    assert assess(report, time(13, 1), fresh=False)["latestHour"] == time(8).isoformat()
+    report["capturedAt"] = time(14).isoformat()
+    assert assess(report, time(14))["capturedAt"] == time(14).isoformat()
+    report["capturedAt"] = time(14, 1).isoformat()
     with pytest.raises(ValueError, match="no recent measurement"):
-        assess(report, time(19, 1))
+        assess(report, time(14, 1))
 
 
 @pytest.mark.parametrize(
@@ -188,7 +228,7 @@ def test_reservation_precedes_the_request_and_binds_its_completion(tmp_path):
 
     assert reserve(state, time(9, 5), "run-1") == {"action": "uninitialized"}
     refresh(state, public, catalog, time(3, 5), seed=time(3, 5))
-    assert reserve(state, time(9, 4), "run-1")["action"] == "skipped"
+    assert reserve(state, time(3, 59), "run-1")["action"] == "skipped"
     reserved = reserve(state, time(9, 5), "run-1")
     assert (reserved["action"], reserved["status"]) == ("reserved", "attempted")
     with pytest.raises(ValueError, match="No matching RNMCA reservation"):
@@ -197,7 +237,7 @@ def test_reservation_precedes_the_request_and_binds_its_completion(tmp_path):
     with pytest.raises(ValueError, match="No matching RNMCA reservation"):
         complete(state, public, catalog, "run-1", fetch)
     assert calls == ["attempted"]
-    assert reserve(state, time(15, 4), "run-3")["action"] == "skipped"
+    assert reserve(state, time(9, 59), "run-3")["action"] == "skipped"
 
 
 def test_unresolved_reservation_pauses_until_an_explicit_resume(tmp_path):
@@ -230,7 +270,7 @@ def test_incomplete_http_response_is_a_recorded_failure(tmp_path):
     result = complete(state, public, network(1), "run-1", broken)
     assert (result["status"], result["reason"]) == ("failed", "IncompleteRead")
     assert public.read_bytes() == b"protected existing snapshot"
-    assert reserve(state, time(15, 4), "run-2")["action"] == "skipped"
+    assert reserve(state, time(9, 59), "run-2")["action"] == "skipped"
 
 
 def test_state_records_inventory_drift_and_clears_it_after_a_clean_capture(tmp_path):
@@ -258,3 +298,45 @@ def test_state_records_inventory_drift_and_clears_it_after_a_clean_capture(tmp_p
     )
     assert result["status"] == "succeeded"
     assert "drift" not in json.loads(state.read_bytes())
+
+
+@pytest.mark.parametrize(
+    "header,hours",
+    [
+        (None, 6),
+        ("", 6),
+        ("120", 6),
+        ("-5", 6),
+        (str(10 * 3600), 10),
+        (str(10**15), 6),
+        ("soon", 6),
+        ("Wed, 09 Dec 2026 23:05:00 GMT", 14),
+        ("Wed, 09 Dec 2026 10:00:00 GMT", 6),
+        ("Wed, 09 Dec 2026 23:05:00", 6),
+        ("Fri, 01 Jan 2100 00:00:00 GMT", 168),
+    ],
+)
+def test_rate_limit_hold_is_between_six_hours_and_seven_days(tmp_path, header, hours):
+    state, public = tmp_path / "state.json", tmp_path / "snapshot.json"
+    refresh(state, public, network(1), time(3, 5), seed=time(3, 5))
+
+    def limited():
+        headers = {} if header is None else {"Retry-After": header}
+        raise HTTPError("https://calitateaer.ro:8443", 429, "limited", headers, None)
+
+    result = refresh(state, public, network(1), time(9, 5), limited)
+    assert result["status"] == "failed"
+    expected = time(9, 5) + timedelta(hours=hours)
+    assert result["notBefore"] == expected.isoformat()
+
+
+def test_resume_refuses_a_reservation_in_flight(tmp_path):
+    state, public = tmp_path / "state.json", tmp_path / "snapshot.json"
+    refresh(state, public, network(1), time(3, 5), seed=time(3, 5))
+    document = json.loads(state.read_bytes())
+    document.update(reduced=True)
+    state.write_text(json.dumps(document))
+    assert reserve(state, time(9, 5), "run-1")["action"] == "reserved"
+    with pytest.raises(ValueError, match="Only a paused or rate-limited worker"):
+        refresh(state, public, network(1), time(9, 6), resume=True)
+    assert json.loads(state.read_bytes())["reduced"] is True

@@ -1,9 +1,9 @@
 [Unit]
-Description=Run the Atlas RNMCA collector at six-hour intervals
+Description=Run the Atlas RNMCA collector every hour
 
 [Timer]
 OnBootSec=5min
-OnUnitInactiveSec=6h
+OnUnitInactiveSec=1h
 AccuracySec=1s
 
 [Install]
