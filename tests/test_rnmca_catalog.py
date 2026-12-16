@@ -9,6 +9,7 @@ from scripts.refresh_rnmca_snapshot import complete, refresh, reserve
 from scripts.rnmca_catalog import (
     FIELDS,
     adopt,
+    network_stations,
     read_additions,
     reduce_station,
     with_additions,
@@ -322,3 +323,8 @@ def test_catalog_with_null_station_lists_is_read_as_empty():
     )
     assert adopt(document, document, [], 25001) == ([], [])
     assert with_additions(document, [], 7) == document
+    record = offered(9)["userConfiguration"]["networks"][0]["locations"][0]
+    added = reduce_station({**record, "networkLabel": "Maramures"})
+    merged = with_additions(document, [added], 7)
+    assert [row["code"] for row in network_stations(merged, 7)] == ["S-9"]
+    assert network_stations(merged, 25001) == network_stations(document, 25001)

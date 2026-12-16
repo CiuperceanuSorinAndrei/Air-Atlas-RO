@@ -68,7 +68,7 @@ def with_additions(catalog, additions, network_id):
         return catalog
     networks = catalog["userConfiguration"]["networks"]
     network = unique_by(networks, "id")[network_id]
-    merged = {**network, "locations": [*network.get("locations", []), *extra]}
+    merged = {**network, "locations": [*(network.get("locations") or []), *extra]}
     others = [other for other in networks if other["id"] != network_id]
     return {
         **catalog,
