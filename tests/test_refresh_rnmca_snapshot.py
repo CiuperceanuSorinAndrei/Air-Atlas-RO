@@ -367,3 +367,46 @@ def test_blank_reservation_is_refused_without_a_request(tmp_path, blank):
     with pytest.raises(ValueError, match="reservation identifier"):
         complete(state, public, network(1), blank, pytest.fail)
     assert json.loads(state.read_bytes())["status"] == "ready"
+
+
+@pytest.mark.parametrize(
+    "status,reduced,allowed",
+    [
+        ("ready", False, False),
+        ("succeeded", False, False),
+        ("failed", False, False),
+        ("attempted", False, False),
+        ("attempted", True, False),
+        ("operator-paused", False, True),
+        ("operator-paused", True, True),
+        ("ready", True, True),
+        ("succeeded", True, True),
+        ("failed", True, True),
+    ],
+)
+def test_resume_is_allowed_only_from_a_pause_or_the_reduced_rate(
+    tmp_path, status, reduced, allowed
+):
+    state, public = tmp_path / "state.json", tmp_path / "snapshot.json"
+    document = {
+        "lastAttempt": time(3, 5).isoformat(),
+        "status": status,
+        "reason": "http-429",
+        "reservation": "run-1",
+    }
+    if reduced:
+        document.update(reduced=True, notBefore=time(9, 5).isoformat())
+    state.write_text(json.dumps(document))
+    if not allowed:
+        with pytest.raises(ValueError, match="Only a paused or rate-limited worker"):
+            refresh(state, public, network(1), time(4), resume=True)
+        assert json.loads(state.read_bytes()) == document
+        return
+    resumed = refresh(state, public, network(1), time(4), resume=True)
+    assert resumed == {
+        "lastAttempt": time(3, 5).isoformat(),
+        "status": "ready",
+        "reason": None,
+    }
+    assert json.loads(state.read_bytes()) == resumed
+    assert reserve(state, time(4), "run-2")["action"] == "reserved"
