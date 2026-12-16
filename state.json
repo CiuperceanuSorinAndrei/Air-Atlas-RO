@@ -1,1 +1,1 @@
-{"lastAttempt": "2026-12-16T05:53:05.964463+00:00", "lastSuccess": "2026-12-15T09:22:24.559662+00:00", "measuredStations": 181, "reason": null, "reservation": "49730044395-1", "stations": 188, "status": "attempted"}
+{"lastAttempt": "2026-12-16T05:53:05.964463+00:00", "lastSuccess": "2026-12-15T09:22:24.559662+00:00", "measuredStations": 181, "reason": "ValueError", "reservation": "49730044395-1", "stations": 188, "status": "failed"}
