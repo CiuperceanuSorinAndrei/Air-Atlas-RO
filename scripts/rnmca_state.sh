@@ -30,7 +30,7 @@ load() {
   local head attempt file
   head="$(remote_head)"
   mkdir -p "$directory"
-  rm -f "$directory/state.json" "$directory/snapshot.json" "$directory/.head"
+  rm -f "$directory/state.json" "$directory/snapshot.json" "$directory/catalog-additions.json" "$directory/.head"
   if [ -z "$head" ]; then
     return 0
   fi
@@ -45,7 +45,7 @@ load() {
     sleep "$((attempt * pause))"
   done
   head="$(git rev-parse FETCH_HEAD)"
-  for file in state.json snapshot.json; do
+  for file in state.json snapshot.json catalog-additions.json; do
     if git cat-file -e "$head:$file" 2>/dev/null; then
       git show "$head:$file" > "$directory/$file"
     fi
@@ -62,7 +62,7 @@ push() {
   fi
   index="$directory/.index"
   rm -f "$index"
-  for file in state.json snapshot.json; do
+  for file in state.json snapshot.json catalog-additions.json; do
     if [ -f "$directory/$file" ]; then
       blob="$(git hash-object -w "$directory/$file")"
       GIT_INDEX_FILE="$index" git update-index --add --cacheinfo "100644,$blob,$file"

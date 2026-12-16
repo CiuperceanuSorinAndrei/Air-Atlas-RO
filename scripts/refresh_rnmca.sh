@@ -9,6 +9,7 @@ worker=(
   python3 -m scripts.refresh_rnmca_snapshot
   --catalog-dir "$catalog" --manifest "$catalog/manifest.json"
   --state "$directory/state.json" --output "$directory/snapshot.json"
+  --additions "$directory/catalog-additions.json"
 )
 
 report() {
@@ -82,6 +83,10 @@ finish() {
   local status
   bash "$here/rnmca_state.sh" push "$directory" "state: record RNMCA attempt $reservation" 3
   status="$(field status < "$directory/state.json")"
+  if [ "$status" = succeeded ] && [ "$(field kind < "$directory/state.json")" = catalog ]; then
+    echo '::notice::The RNMCA catalog gained stations; see catalogRefresh in state.json.'
+    return 0
+  fi
   if [ "$status" = succeeded ]; then
     if [ -n "$(field drift < "$directory/state.json")" ]; then
       echo '::warning::RNMCA returned a station inventory that differs from the catalog; see drift in state.json.'
