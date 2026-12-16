@@ -8,8 +8,8 @@ from urllib.request import build_opener
 
 from scripts.refresh_rnmca_snapshot import NoRedirect
 
-MAX_CAPTURE_AGE = timedelta(hours=9)
-MAX_MEASUREMENT_AGE = timedelta(hours=11)
+MAX_CAPTURE_AGE = timedelta(hours=4)
+MAX_MEASUREMENT_AGE = timedelta(hours=6)
 MAX_BYTES = 2_000_000
 
 

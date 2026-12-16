@@ -24,8 +24,8 @@ function assessRnmcaSnapshot(document, now) {
     latest_hour: new Date(latest).toISOString(),
     capture_age_hours: captureAge / 3600000,
     measurement_age_hours: measurementAge / 3600000,
-    capture_is_recent: captureAge >= 0 && captureAge <= 9 * 3600000,
-    measurement_is_recent: measurementAge <= 11 * 3600000
+    capture_is_recent: captureAge >= 0 && captureAge <= 4 * 3600000,
+    measurement_is_recent: measurementAge <= 6 * 3600000
   };
 }
 
@@ -42,6 +42,6 @@ test('Atlas RNMCA snapshot is fresh', async ({ request }) => {
   expect(payload.length, 'Snapshot size limit').toBeLessThanOrEqual(2000000);
   const report = assessRnmcaSnapshot(JSON.parse(payload.toString('utf8')), Date.now());
   console.log(JSON.stringify(report));
-  expect(report.capture_is_recent, `Capture age: ${report.capture_age_hours.toFixed(2)} hours; limit: nine hours`).toBe(true);
-  expect(report.measurement_is_recent, `Newest measurement age: ${report.measurement_age_hours.toFixed(2)} hours; limit: eleven hours`).toBe(true);
+  expect(report.capture_is_recent, `Capture age: ${report.capture_age_hours.toFixed(2)} hours; limit: four hours`).toBe(true);
+  expect(report.measurement_is_recent, `Newest measurement age: ${report.measurement_age_hours.toFixed(2)} hours; limit: six hours`).toBe(true);
 });

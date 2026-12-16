@@ -10,6 +10,7 @@ import sys
 import tempfile
 import zlib
 from datetime import UTC, datetime, timedelta
+from email.utils import parsedate_to_datetime
 from http.client import HTTPException
 from pathlib import Path
 from urllib.error import HTTPError, URLError
@@ -19,11 +20,14 @@ from scripts.build_rnmca_preview import capture_drift, load_capture, update_prev
 from scripts.rnmca_catalog import adopt, read_additions, with_additions
 
 NETWORK_ID = 25001
-ENDPOINT = f"https://calitateaer.ro:8443/airquality/simplified/data/recent/network?networkId={NETWORK_ID}&intervalCode=12h"
+ENDPOINT = f"https://calitateaer.ro:8443/airquality/simplified/data/recent/network?networkId={NETWORK_ID}&intervalCode=3h"
 CATALOG_ENDPOINT = (
     "https://calitateaer.ro:8443/airquality/simplified/config/all?lastReceivedVersion=0"
 )
-MIN_INTERVAL = timedelta(hours=6)
+FLOOR = timedelta(minutes=30)
+REDUCED_INTERVAL = timedelta(hours=6)
+HOLD = timedelta(hours=6)
+LONGEST_HOLD = timedelta(days=7)
 CATALOG_RETRY = timedelta(hours=24)
 STOP_CODES = {401, 403, 429}
 MAX_RESPONSE_BYTES = 16_000_000
@@ -104,8 +108,16 @@ def record(state_path, state, work):
         work()
     except HTTPError as error:
         print(f"RNMCA attempt failed: {error}", file=sys.stderr)
+        limited = error.code == 429 and not state.get("reduced")
+        if limited:
+            start = datetime.fromisoformat(state["lastAttempt"])
+            state.update(
+                reduced=True, notBefore=(start + hold(error, start)).isoformat()
+            )
         state.update(
-            status="operator-paused" if error.code in STOP_CODES else "failed",
+            status="failed"
+            if limited or error.code not in STOP_CODES
+            else "operator-paused",
             reason=f"http-{error.code}",
         )
     except (
@@ -122,6 +134,30 @@ def record(state_path, state, work):
         state.update(status="failed", reason=type(error).__name__)
     write_state(state_path, state)
     return state
+
+
+def hold(error, start):
+    value = (error.headers or {}).get("Retry-After") or ""
+    try:
+        wait = timedelta(seconds=int(value))
+    except ValueError:
+        try:
+            wait = parsedate_to_datetime(value) - start
+        except (TypeError, ValueError):
+            wait = HOLD
+    return min(max(wait, HOLD), LONGEST_HOLD)
+
+
+def earliest(state):
+    last = datetime.fromisoformat(state["lastAttempt"])
+    if state.get("reduced"):
+        moment = last + REDUCED_INTERVAL
+    else:
+        hour = last.astimezone(UTC).replace(minute=0, second=0, microsecond=0)
+        moment = max(last + FLOOR, hour + timedelta(hours=1))
+    if state.get("notBefore"):
+        moment = max(moment, datetime.fromisoformat(state["notBefore"]))
+    return moment
 
 
 def attempt(state_path, state, output, catalog, fetch):
@@ -212,21 +248,22 @@ def refresh(
             write_state(state_path, state)
             return state
         state = json.loads(state_path.read_bytes())
-        last_attempt = datetime.fromisoformat(state["lastAttempt"])
         if resume:
-            if state["status"] != "operator-paused":
-                raise ValueError("Only a paused worker can be resumed.")
-            state.update(status="ready", reason=None)
-            state.pop("reservation", None)
+            if state["status"] != "operator-paused" and not state.get("reduced"):
+                raise ValueError("Only a paused or rate-limited worker can be resumed.")
+            if state["status"] == "operator-paused":
+                state.update(status="ready", reason=None)
+            for key in ("reservation", "reduced", "notBefore"):
+                state.pop(key, None)
             write_state(state_path, state)
             return state
         if state["status"] == "operator-paused":
             return state
-        if now < last_attempt + MIN_INTERVAL:
+        if now < earliest(state):
             return {
                 **state,
                 "skipped": "budget",
-                "nextEarliest": (last_attempt + MIN_INTERVAL).isoformat(),
+                "nextEarliest": earliest(state).isoformat(),
             }
 
         state.update(lastAttempt=now.isoformat(), status="attempted", reason=None)
@@ -250,12 +287,11 @@ def reserve(state_path, now, reservation):
             return {**state, "action": "pause-entered"}
         if state["status"] not in {"ready", "succeeded", "failed"}:
             raise ValueError("Unknown RNMCA collector status.")
-        last_attempt = datetime.fromisoformat(state["lastAttempt"])
-        if now < last_attempt + MIN_INTERVAL:
+        if now < earliest(state):
             return {
                 **state,
                 "action": "skipped",
-                "nextEarliest": (last_attempt + MIN_INTERVAL).isoformat(),
+                "nextEarliest": earliest(state).isoformat(),
             }
         refresh_catalog = catalog_due(state, now)
         state.update(

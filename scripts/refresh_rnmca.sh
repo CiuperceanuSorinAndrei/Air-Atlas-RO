@@ -51,6 +51,9 @@ prepare() {
       result="$("${worker[@]}" --reserve "$reservation")"
       action="$(field action <<< "$result")"
       echo "$result"
+      if [ "$(field reduced <<< "$result")" = True ]; then
+        echo '::warning::RNMCA limited the request rate; collecting every six hours until an explicit resume.'
+      fi
       case "$action" in
         reserved)
           bash "$here/rnmca_state.sh" push "$directory" "state: reserve RNMCA attempt $reservation"

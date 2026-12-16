@@ -25,6 +25,6 @@
     "runBasedEscalation": { "failedRunThreshold": 1 },
     "reminders": { "amount": 0, "interval": 5 }
   },
-  "description": "Public RNMCA snapshot: capture at most 9 hours old, newest measurement at most 11 hours old, valid station inventory.",
+  "description": "Public RNMCA snapshot: capture at most 4 hours old, newest measurement at most 6 hours old, valid station inventory.",
   "scriptFile": "rnmca-snapshot.check.js"
 }
