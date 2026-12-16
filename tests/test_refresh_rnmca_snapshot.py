@@ -298,3 +298,45 @@ def test_state_records_inventory_drift_and_clears_it_after_a_clean_capture(tmp_p
     )
     assert result["status"] == "succeeded"
     assert "drift" not in json.loads(state.read_bytes())
+
+
+@pytest.mark.parametrize(
+    "header,hours",
+    [
+        (None, 6),
+        ("", 6),
+        ("120", 6),
+        ("-5", 6),
+        (str(10 * 3600), 10),
+        (str(10**15), 6),
+        ("soon", 6),
+        ("Wed, 09 Dec 2026 23:05:00 GMT", 14),
+        ("Wed, 09 Dec 2026 10:00:00 GMT", 6),
+        ("Wed, 09 Dec 2026 23:05:00", 6),
+        ("Fri, 01 Jan 2100 00:00:00 GMT", 168),
+    ],
+)
+def test_rate_limit_hold_is_between_six_hours_and_seven_days(tmp_path, header, hours):
+    state, public = tmp_path / "state.json", tmp_path / "snapshot.json"
+    refresh(state, public, network(1), time(3, 5), seed=time(3, 5))
+
+    def limited():
+        headers = {} if header is None else {"Retry-After": header}
+        raise HTTPError("https://calitateaer.ro:8443", 429, "limited", headers, None)
+
+    result = refresh(state, public, network(1), time(9, 5), limited)
+    assert result["status"] == "failed"
+    expected = time(9, 5) + timedelta(hours=hours)
+    assert result["notBefore"] == expected.isoformat()
+
+
+def test_resume_refuses_a_reservation_in_flight(tmp_path):
+    state, public = tmp_path / "state.json", tmp_path / "snapshot.json"
+    refresh(state, public, network(1), time(3, 5), seed=time(3, 5))
+    document = json.loads(state.read_bytes())
+    document.update(reduced=True)
+    state.write_text(json.dumps(document))
+    assert reserve(state, time(9, 5), "run-1")["action"] == "reserved"
+    with pytest.raises(ValueError, match="Only a paused or rate-limited worker"):
+        refresh(state, public, network(1), time(9, 6), resume=True)
+    assert json.loads(state.read_bytes())["reduced"] is True

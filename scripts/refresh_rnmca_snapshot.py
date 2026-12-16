@@ -140,10 +140,10 @@ def hold(error, start):
     value = (error.headers or {}).get("Retry-After") or ""
     try:
         wait = timedelta(seconds=int(value))
-    except ValueError:
+    except (ValueError, OverflowError):
         try:
             wait = parsedate_to_datetime(value) - start
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, IndexError, OverflowError):
             wait = HOLD
     return min(max(wait, HOLD), LONGEST_HOLD)
 
@@ -249,7 +249,9 @@ def refresh(
             return state
         state = json.loads(state_path.read_bytes())
         if resume:
-            if state["status"] != "operator-paused" and not state.get("reduced"):
+            if state["status"] == "attempted" or (
+                state["status"] != "operator-paused" and not state.get("reduced")
+            ):
                 raise ValueError("Only a paused or rate-limited worker can be resumed.")
             if state["status"] == "operator-paused":
                 state.update(status="ready", reason=None)
