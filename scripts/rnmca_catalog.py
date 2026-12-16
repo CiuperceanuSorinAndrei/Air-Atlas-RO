@@ -31,7 +31,8 @@ def reduce_station(station):
         type(reduced["id"]) is int
         and all(isinstance(value, str) for value in text)
         and CODE.fullmatch(reduced["code"])
-        and 0 < len(reduced["name"]) <= 120
+        and reduced["name"].strip()
+        and len(reduced["name"]) <= 120
         and len(reduced["networkLabel"]) <= 80
         and all(type(value) in (int, float) and isfinite(value) for value in position)
         and 43.5 <= reduced["latitude"] <= 48.5

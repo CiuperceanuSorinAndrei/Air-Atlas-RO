@@ -165,9 +165,13 @@ def attempt_catalog(state_path, state, additions, catalog, fetch):
         if not added:
             raise ValueError("The RNMCA catalog offers none of the unknown stations.")
         write_state(additions, [*read_additions(additions), *added])
+        refreshed = state["catalogRefresh"]
+        refreshed["adopted"] = [row["code"] for row in added]
+        refreshed["adoptedIds"] = sorted(
+            {*refreshed.get("adoptedIds", []), *(str(row["id"]) for row in added)}
+        )
         state.update(status="succeeded")
-        state["catalogRefresh"]["adopted"] = [row["code"] for row in added]
-        print(f"RNMCA catalog stations adopted: {state['catalogRefresh']['adopted']}")
+        print(f"RNMCA catalog stations adopted: {refreshed['adopted']}")
 
     return record(state_path, state, extend)
 
@@ -176,14 +180,20 @@ def catalog_due(state, now):
     unexpected = (state.get("drift") or {}).get("unexpected")
     if not unexpected:
         return None
-    signature = sorted(str(row["id"]) for row in unexpected)
     earlier = state.get("catalogRefresh") or {}
-    if earlier.get("signature") != signature:
-        return {"signature": signature, "attempts": 1}
-    retry = datetime.fromisoformat(earlier["lastAttempt"]) + CATALOG_RETRY
-    if earlier["attempts"] < 2 and now >= retry:
-        return {"signature": signature, "attempts": 2}
-    return None
+    if earlier and now < datetime.fromisoformat(earlier["lastAttempt"]) + CATALOG_RETRY:
+        return None
+    tried = earlier.get("tried", {})
+    settled = earlier.get("adoptedIds", [])
+    pending = [
+        str(row["id"])
+        for row in unexpected
+        if tried.get(str(row["id"]), 0) < 2 and str(row["id"]) not in settled
+    ]
+    if not pending:
+        return None
+    counted = {sid: tried.get(sid, 0) + 1 for sid in pending}
+    return {**earlier, "tried": {**tried, **counted}}
 
 
 def refresh(

@@ -53,6 +53,7 @@ def test_adoption_keeps_only_the_listed_fields_of_a_requested_station():
         {"code": "S-8"},
         {"code": "s 9"},
         {"name": ""},
+        {"name": "   "},
         {"name": "x" * 121},
         {"startDate": "2020-01-01T00:00:00"},
         {"startDate": None},
@@ -178,18 +179,17 @@ def test_unknown_station_spends_the_next_slot_on_the_catalog_and_then_appears(tm
     ]
 
 
-def test_catalog_is_tried_twice_a_day_apart_and_then_left_alone(tmp_path):
+def test_each_unknown_station_is_tried_twice_and_only_one_catalog_slot_a_day(tmp_path):
     state, public, additions = drifted_state(tmp_path)
     kinds = []
 
-    def slot(hours, name, hour=None):
+    def slot(hours, name, *extra):
         reserved = reserve(state, later(hours), name)
         assert reserved["action"] == "reserved"
         kinds.append(reserved["kind"])
         moment = later(hours)
         capture = snapshot(
-            station(1, (moment.hour, [reading(5)])),
-            station(9, (moment.hour, [reading(6)])),
+            *(station(sid, (moment.hour, [reading(5)])) for sid in (1, 9, *extra))
         )
         return complete(
             state,
@@ -204,16 +204,57 @@ def test_catalog_is_tried_twice_a_day_apart_and_then_left_alone(tmp_path):
     failed = slot(6, "catalog-1")
     assert (failed["status"], failed["reason"]) == ("failed", "ValueError")
     assert not additions.exists()
-    for hours, name in ((12, "data-1"), (18, "data-2"), (24, "data-3")):
-        assert slot(hours, name)["status"] == "succeeded"
-    assert slot(30, "catalog-2")["status"] == "failed"
-    for hours, name in ((36, "data-4"), (60, "data-5"), (90, "data-6")):
-        assert slot(hours, name)["drift"]["unexpected"] == UNKNOWN
-    assert kinds == ["catalog", "data", "data", "data", "catalog", *["data"] * 3]
-    wider = json.loads(state.read_bytes())
-    wider["drift"]["unexpected"].append({"code": "S-7", "id": 7})
-    state.write_text(json.dumps(wider))
-    assert reserve(state, later(96), "new")["kind"] == "catalog"
+    assert slot(12, "data-1")["status"] == "succeeded"
+    assert slot(18, "data-2", 7)["drift"]["unexpected"][0] == {"code": "S-7", "id": 7}
+    assert slot(24, "data-3", 7)["status"] == "succeeded"
+    assert slot(30, "catalog-2", 7)["catalogRefresh"]["tried"] == {"7": 1, "9": 2}
+    assert slot(36, "data-4", 7)["status"] == "succeeded"
+    assert slot(54, "catalog-3", 7)["catalogRefresh"]["tried"] == {"7": 2, "9": 2}
+    quiet = ((60, "a", (7,)), (96, "b", (7,)), (130, "c", ()), (170, "d", (7,)))
+    for hours, name, extra in quiet:
+        assert slot(hours, name, *extra)["status"] == "succeeded"
+    assert kinds == [
+        "catalog",
+        *["data"] * 3,
+        "catalog",
+        "data",
+        "catalog",
+        *["data"] * 4,
+    ]
+
+
+def test_adopted_station_that_is_not_active_yet_is_not_requested_again(tmp_path):
+    state, public, additions = drifted_state(tmp_path)
+    reserve(state, later(6), "run-1")
+    future = offered(1, 9, startDate="2027-06-01T00:00:00Z")
+    result = complete(
+        state,
+        public,
+        network(1),
+        "run-1",
+        pytest.fail,
+        additions=additions,
+        catalog_fetch=lambda: (future, later(6), "catalog"),
+    )
+    assert result["catalogRefresh"]["adoptedIds"] == ["9"]
+    merged = with_additions(network(1), read_additions(additions), 25001)
+    for hours in (12, 40, 80):
+        reserved = reserve(state, later(hours), f"run-{hours}")
+        assert reserved["kind"] == "data"
+        moment = later(hours)
+        capture = snapshot(
+            station(1, (moment.hour, [reading(5)])),
+            station(9, (moment.hour, [reading(6)])),
+        )
+        result = complete(
+            state,
+            public,
+            merged,
+            f"run-{hours}",
+            lambda capture=capture, moment=moment: (capture, moment, str(moment)),
+            additions=additions,
+        )
+        assert result["drift"]["unexpected"] == UNKNOWN
 
 
 @pytest.mark.parametrize("code,status", [(429, "operator-paused"), (503, "failed")])
