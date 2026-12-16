@@ -102,6 +102,8 @@ SQL fixtures and dependency audit. Data refreshes use a separate data gate and a
 Actions and the PostGIS image are pinned to immutable revisions; Dependabot proposes updates.
 Collection/build jobs have read access. Separate publication/deployment jobs receive the minimum
 write permissions needed. Refresh stages only the snapshot and refuses a racing non-fast-forward push.
+Before changing the RNMCA collector, its workflow or the files under `ops/`, read
+[Changing the collector](docs/rnmca-national-snapshot.md#changing-the-collector).
 
 GitHub cron requests a run at minute 17 each hour, but actual execution can be delayed. Successful
 refreshes trigger Pages through `workflow_run` because `GITHUB_TOKEN` pushes do not trigger normal
