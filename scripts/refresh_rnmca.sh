@@ -83,6 +83,9 @@ finish() {
   bash "$here/rnmca_state.sh" push "$directory" "state: record RNMCA attempt $reservation" 3
   status="$(field status < "$directory/state.json")"
   if [ "$status" = succeeded ]; then
+    if [ -n "$(field drift < "$directory/state.json")" ]; then
+      echo '::warning::RNMCA returned a station inventory that differs from the catalog; see drift in state.json.'
+    fi
     report updated true
     return 0
   fi

@@ -15,7 +15,7 @@ from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from scripts.build_rnmca_preview import load_capture, update_preview
+from scripts.build_rnmca_preview import capture_drift, load_capture, update_preview
 
 NETWORK_ID = 25001
 ENDPOINT = f"https://calitateaer.ro:8443/airquality/simplified/data/recent/network?networkId={NETWORK_ID}&intervalCode=12h"
@@ -89,6 +89,7 @@ def write_state(path, state):
 def attempt(state_path, state, output, catalog, fetch):
     try:
         data, captured, digest = fetch()
+        drift = capture_drift(catalog, data, captured, NETWORK_ID)
         preview = update_preview(
             output,
             catalog,
@@ -107,6 +108,11 @@ def attempt(state_path, state, output, catalog, fetch):
                 for s in preview["stations"]
             ),
         )
+        if drift:
+            state["drift"] = drift
+            print(f"RNMCA inventory drift: {json.dumps(drift)}", file=sys.stderr)
+        else:
+            state.pop("drift", None)
     except HTTPError as error:
         print(f"RNMCA attempt failed: {error}", file=sys.stderr)
         state.update(

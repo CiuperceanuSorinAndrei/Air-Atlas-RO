@@ -44,7 +44,10 @@ class Opener:
         row["measurementValuesData"] = values
         location = {"locationId": 1, "locationCode": "S-1"}
         location["locationDataForTimestamps"] = [row]
-        return Response(gzip.compress(json.dumps({"locationsData": [location]}).encode()))
+        locations = [location]
+        if os.environ.get("RNMCA_STUB_EXTRA"):
+            locations.append({**location, "locationId": 9, "locationCode": "S-9"})
+        return Response(gzip.compress(json.dumps({"locationsData": locations}).encode()))
 
 
 if mode:
@@ -131,7 +134,7 @@ class Site:
         )
         return result, outputs
 
-    def cycle(self, name, mode):
+    def cycle(self, name, mode, **settings):
         work, result, outputs = self.prepare(name)
         assert (result.returncode, outputs) == (0, {"action": "reserved"})
         called, _ = self.run(
@@ -141,6 +144,7 @@ class Site:
             RNMCA_STUB=mode,
             RNMCA_USERNAME="user#name",
             RNMCA_PASSWORD="secret",
+            **settings,
         )
         assert called.returncode == 0
         assert "secret" not in called.stdout + called.stderr
@@ -253,9 +257,21 @@ def test_success_persists_the_snapshot_and_requests_one_deploy(tmp_path):
     assert (result.returncode, outputs) == (0, {"updated": "true"})
     assert site.stored()["status"] == "succeeded"
     assert site.stored("snapshot.json")["stations"][0]["code"] == "S-1"
+    assert "drift" not in site.stored() and "::warning::" not in result.stdout
     _, result, outputs = site.prepare("next")
     assert (result.returncode, outputs) == (0, {"action": "skipped"})
     assert site.requests() == ["measured"]
+
+
+def test_unknown_station_is_recorded_without_blocking_the_capture(tmp_path):
+    site = Site(tmp_path)
+    site.initialize(7)
+    _, result, outputs = site.cycle("tick", "measured", RNMCA_STUB_EXTRA="1")
+    assert (result.returncode, outputs) == (0, {"updated": "true"})
+    assert "::warning::RNMCA returned a station inventory" in result.stdout
+    unexpected = [{"code": "S-9", "id": 9}]
+    assert site.stored()["drift"] == {"missing": [], "unexpected": unexpected}
+    assert [s["code"] for s in site.stored("snapshot.json")["stations"]] == ["S-1"]
 
 
 @pytest.mark.parametrize("code", ["401", "403", "429"])

@@ -3,7 +3,7 @@ from datetime import datetime
 
 import pytest
 
-from scripts.build_rnmca_preview import build_preview, update_preview
+from scripts.build_rnmca_preview import build_preview, capture_drift, update_preview
 
 
 def time(hour, minute=0):
@@ -151,6 +151,36 @@ def test_inventory_mismatch_names_the_missing_and_unexpected_stations():
     assert "'S-29'" not in str(failure.value)
     verbose = snapshot(station(1, (3, [])), station(9, (3, [])))
     verbose["locationsData"][1]["locationCode"] = "x" * 500
-    with pytest.raises(ValueError, match="1 unexpected") as failure:
-        build_preview(network(1), verbose, time(3, 5), 25001)
+    with pytest.raises(ValueError, match="1 missing .* 1 unexpected") as failure:
+        build_preview(network(1, 2), verbose, time(3, 5), 25001)
     assert len(str(failure.value)) < 200
+
+
+def test_small_inventory_drift_shows_neither_unknown_nor_stale_stations():
+    catalog = network(*range(1, 12))
+
+    def capture(hour, *ids):
+        return snapshot(*(station(sid, (hour, [reading(sid)])) for sid in ids))
+
+    full = capture(3, *range(1, 12))
+    first = build_preview(catalog, full, time(3, 5), 25001)
+    assert capture_drift(catalog, full, time(3, 5), 25001) is None
+    drifted = capture(4, *range(2, 12), 99)
+    second = build_preview(catalog, drifted, time(4, 5), 25001, first)
+    assert [row["id"] for row in second["stations"]] == [
+        row["id"] for row in first["stations"]
+    ]
+    gone = next(row for row in second["stations"] if row["id"] == 1)
+    assert (gone["providerHour"], gone["readings"]) == (None, [])
+    assert (gone["readingCapturedAt"], gone["retained"]) == (None, False)
+    assert next(row for row in second["stations"] if row["id"] == 2)["readings"]
+    assert capture_drift(catalog, drifted, time(4, 5), 25001) == {
+        "missing": ["S-1"],
+        "unexpected": [{"code": "S-99", "id": 99}],
+    }
+    with pytest.raises(ValueError, match=r"2 missing \['S-1', 'S-2'\], 0 unexpected"):
+        build_preview(catalog, capture(4, *range(3, 12)), time(4, 5), 25001)
+    renamed = capture(4, *range(1, 12))
+    renamed["locationsData"][1]["locationCode"] = "S-1"
+    with pytest.raises(ValueError, match="Unexpected RNMCA location response for 2"):
+        build_preview(catalog, renamed, time(4, 5), 25001)
