@@ -89,6 +89,7 @@ def write_state(path, state):
 def attempt(state_path, state, output, catalog, fetch):
     try:
         data, captured, digest = fetch()
+        drift = capture_drift(catalog, data, captured, NETWORK_ID)
         preview = update_preview(
             output,
             catalog,
@@ -107,7 +108,6 @@ def attempt(state_path, state, output, catalog, fetch):
                 for s in preview["stations"]
             ),
         )
-        drift = capture_drift(catalog, data, captured, NETWORK_ID)
         if drift:
             state["drift"] = drift
             print(f"RNMCA inventory drift: {json.dumps(drift)}", file=sys.stderr)
