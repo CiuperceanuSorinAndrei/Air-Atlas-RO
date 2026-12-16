@@ -410,3 +410,10 @@ def test_resume_is_allowed_only_from_a_pause_or_the_reduced_rate(
     }
     assert json.loads(state.read_bytes()) == resumed
     assert reserve(state, time(4), "run-2")["action"] == "reserved"
+
+
+def test_resume_without_a_state_fails_and_creates_none(tmp_path):
+    state, public = tmp_path / "private/state.json", tmp_path / "snapshot.json"
+    with pytest.raises(FileNotFoundError):
+        refresh(state, public, network(1), time(4), resume=True)
+    assert not state.exists() and not public.exists()
