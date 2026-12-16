@@ -73,8 +73,9 @@ def test_half_hour_floor_and_reduced_rate_bound_the_next_request(tmp_path):
     slow = reserve(state, time(19, 59), "d")
     assert (slow["action"], slow["reduced"]) == ("skipped", True)
     assert slow["nextEarliest"] == time(20).isoformat()
-    refresh(state, public, catalog, time(20), resume=True)
-    assert reserve(state, time(20), "e")["action"] == "reserved"
+    resumed = refresh(state, public, catalog, time(15), resume=True)
+    assert "reduced" not in resumed and "notBefore" not in resumed
+    assert reserve(state, time(15), "e")["action"] == "reserved"
 
 
 @pytest.mark.parametrize("bad_status", [401, 403, 429, 503])
@@ -340,3 +341,29 @@ def test_resume_refuses_a_reservation_in_flight(tmp_path):
     with pytest.raises(ValueError, match="Only a paused or rate-limited worker"):
         refresh(state, public, network(1), time(9, 6), resume=True)
     assert json.loads(state.read_bytes())["reduced"] is True
+
+
+def test_resume_after_a_first_rate_limit_restores_the_hourly_rate(tmp_path):
+    state, public = tmp_path / "state.json", tmp_path / "snapshot.json"
+    refresh(state, public, network(1), time(3, 5), seed=time(3, 5))
+
+    def limited():
+        raise HTTPError("https://calitateaer.ro:8443", 429, "limited", {}, None)
+
+    first = refresh(state, public, network(1), time(9, 5), limited)
+    assert (first["status"], first["reduced"]) == ("failed", True)
+    resumed = refresh(state, public, network(1), time(10), resume=True)
+    assert (resumed["status"], resumed["reason"]) == ("ready", None)
+    assert "reduced" not in resumed and "notBefore" not in resumed
+    assert reserve(state, time(10), "next")["action"] == "reserved"
+
+
+@pytest.mark.parametrize("blank", ["", "  "])
+def test_blank_reservation_is_refused_without_a_request(tmp_path, blank):
+    state, public = tmp_path / "state.json", tmp_path / "snapshot.json"
+    refresh(state, public, network(1), time(3, 5), seed=time(3, 5))
+    with pytest.raises(ValueError, match="reservation identifier"):
+        reserve(state, time(9, 5), blank)
+    with pytest.raises(ValueError, match="reservation identifier"):
+        complete(state, public, network(1), blank, pytest.fail)
+    assert json.loads(state.read_bytes())["status"] == "ready"

@@ -253,8 +253,7 @@ def refresh(
                 state["status"] != "operator-paused" and not state.get("reduced")
             ):
                 raise ValueError("Only a paused or rate-limited worker can be resumed.")
-            if state["status"] == "operator-paused":
-                state.update(status="ready", reason=None)
+            state.update(status="ready", reason=None)
             for key in ("reservation", "reduced", "notBefore"):
                 state.pop(key, None)
             write_state(state_path, state)
@@ -274,7 +273,13 @@ def refresh(
         return attempt(state_path, state, output, catalog, fetch)
 
 
+def named(reservation):
+    if not reservation.strip():
+        raise ValueError("A reservation identifier is required.")
+
+
 def reserve(state_path, now, reservation):
+    named(reservation)
     state_path.parent.mkdir(parents=True, exist_ok=True)
     with state_path.with_suffix(".lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -322,6 +327,7 @@ def complete(
     additions=None,
     catalog_fetch=fetch_catalog,
 ):
+    named(reservation)
     with state_path.with_suffix(".lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         state = json.loads(state_path.read_bytes())
@@ -353,10 +359,10 @@ def main():
         read_additions(args.additions),
         NETWORK_ID,
     )
-    if args.reserve:
+    if args.reserve is not None:
         print(json.dumps(reserve(args.state, datetime.now(UTC), args.reserve)))
         return 0
-    if args.complete:
+    if args.complete is not None:
         result = complete(
             args.state, args.output, catalog, args.complete, additions=args.additions
         )

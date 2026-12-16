@@ -375,6 +375,55 @@ def test_rate_limit_falls_back_to_six_hours_and_pauses_the_second_time(tmp_path)
     assert site.requests() == ["429", "measured", "429"]
 
 
+def test_resume_after_one_rate_limit_succeeds_and_restores_the_hourly_rate(tmp_path):
+    site = Site(tmp_path)
+    site.initialize(7)
+    site.cycle("limited", "429")
+    assert site.stored()["reduced"] is True
+    _, result, outputs = site.prepare("resume", OPERATION="resume")
+    assert (result.returncode, outputs) == (0, {"action": "resumed"})
+    resumed = site.stored()
+    assert resumed["status"] == "ready" and resumed["reason"] is None
+    assert "reduced" not in resumed and "notBefore" not in resumed
+    _, result, outputs = site.prepare("after")
+    assert (result.returncode, outputs) == (0, {"action": "skipped"})
+    assert "::warning::RNMCA limited" not in result.stdout
+    assert site.requests() == ["429"]
+
+
+def test_blank_reservation_on_the_command_line_makes_no_request(tmp_path):
+    site = Site(tmp_path)
+    site.initialize(7)
+    work = site.runner("blank")
+    site.run("rnmca_state.sh", "load", str(work / "state"), work=work)
+    for mode in ("--complete", "--reserve"):
+        environment = site.environment(
+            work, RNMCA_STUB="measured", RNMCA_USERNAME="user", RNMCA_PASSWORD="secret"
+        )
+        command = [
+            "python3",
+            "-m",
+            "scripts.refresh_rnmca_snapshot",
+            "--catalog-dir",
+            str(site.catalog),
+            "--manifest",
+            str(site.catalog / "manifest.json"),
+            "--state",
+            str(work / "state/state.json"),
+            "--output",
+            str(work / "state/snapshot.json"),
+            mode,
+            "",
+        ]
+        result = subprocess.run(
+            command, cwd=work, env=environment, capture_output=True, text=True
+        )
+        assert result.returncode != 0
+        assert "reservation identifier" in result.stderr
+    assert json.loads((work / "state/state.json").read_text())["status"] == "ready"
+    assert site.requests() == []
+
+
 @pytest.mark.parametrize("code", ["401", "403"])
 def test_pause_reaches_the_branch_and_resume_keeps_the_budget(tmp_path, code):
     site = Site(tmp_path)
