@@ -98,14 +98,9 @@ def provider_hours(rows, captured_at, station_id):
     return {hour: row for hour, row in hours.items() if hour <= captured_at}
 
 
-def build_preview(catalog, data, captured_at, network_id, previous=None):
-    previous_stations = {}
-    if previous is not None:
-        if captured_at < datetime.fromisoformat(previous["capturedAt"]):
-            raise ValueError("RNMCA capture is older than the current preview.")
-        previous_stations = unique_by(previous["stations"], "id")
+def active_stations(catalog, captured_at, network_id):
     network = unique_by(catalog["userConfiguration"]["networks"], "id")[network_id]
-    active = unique_by(
+    return unique_by(
         [
             s
             for s in stations(network)
@@ -117,27 +112,72 @@ def build_preview(catalog, data, captured_at, network_id, previous=None):
         ],
         "id",
     )
+
+
+def inventory_drift(active, returned):
+    unexpected = [
+        {"code": str(returned[sid].get("locationCode"))[:40], "id": sid}
+        for sid in set(returned) - set(active)
+    ]
+    return {
+        "missing": sorted(active[sid]["code"] for sid in set(active) - set(returned)),
+        "unexpected": sorted(unexpected, key=lambda row: (row["code"], str(row["id"]))),
+    }
+
+
+def capture_drift(catalog, data, captured_at, network_id):
+    drift = inventory_drift(
+        active_stations(catalog, captured_at, network_id),
+        unique_by(data["locationsData"], "locationId"),
+    )
+    if not drift["missing"] and not drift["unexpected"]:
+        return None
+    return {kind: rows[:50] for kind, rows in drift.items()}
+
+
+def build_preview(catalog, data, captured_at, network_id, previous=None):
+    previous_stations = {}
+    if previous is not None:
+        if captured_at < datetime.fromisoformat(previous["capturedAt"]):
+            raise ValueError("RNMCA capture is older than the current preview.")
+        previous_stations = unique_by(previous["stations"], "id")
+    active = active_stations(catalog, captured_at, network_id)
     returned = unique_by(data["locationsData"], "locationId")
-    if set(active) != set(returned):
-        missing = sorted(active[sid]["code"] for sid in set(active) - set(returned))
-        unexpected = sorted(
-            f"{returned[sid].get('locationCode')} ({sid})"[:60]
-            for sid in set(returned) - set(active)
-        )
+    drift = inventory_drift(active, returned)
+    if len(drift["missing"]) * 10 > len(active):
+        unexpected = [
+            f"{row['code']} ({row['id']})"[:60] for row in drift["unexpected"]
+        ]
         raise ValueError(
             "RNMCA capture does not match the active station inventory: "
-            f"{len(missing)} missing {missing[:20]}, "
+            f"{len(drift['missing'])} missing {drift['missing'][:20]}, "
             f"{len(unexpected)} unexpected {unexpected[:20]}."
         )
     output = []
     for station_id, station in active.items():
-        location = returned[station_id]
-        if location["locationCode"] != station["code"] or location.get("error"):
-            raise ValueError(f"Unexpected RNMCA location response for {station_id}.")
         name = station["name"]
         latitude, longitude = station["latitude"], station["longitude"]
         if not (name and abs(latitude) <= 90 and abs(longitude) <= 180):
             raise ValueError(f"Invalid RNMCA metadata for {station_id}.")
+        location = returned.get(station_id)
+        if location is None:
+            output.append(
+                dict(
+                    id=station_id,
+                    code=station["code"],
+                    name=name,
+                    latitude=latitude,
+                    longitude=longitude,
+                    networkLabel=station["networkLabel"],
+                    providerHour=None,
+                    readings=[],
+                    readingCapturedAt=None,
+                    retained=False,
+                )
+            )
+            continue
+        if location["locationCode"] != station["code"] or location.get("error"):
+            raise ValueError(f"Unexpected RNMCA location response for {station_id}.")
         hours = provider_hours(
             location["locationDataForTimestamps"], captured_at, station_id
         )

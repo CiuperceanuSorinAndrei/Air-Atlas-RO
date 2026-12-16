@@ -231,3 +231,30 @@ def test_incomplete_http_response_is_a_recorded_failure(tmp_path):
     assert (result["status"], result["reason"]) == ("failed", "IncompleteRead")
     assert public.read_bytes() == b"protected existing snapshot"
     assert reserve(state, time(15, 4), "run-2")["action"] == "skipped"
+
+
+def test_state_records_inventory_drift_and_clears_it_after_a_clean_capture(tmp_path):
+    state, public = tmp_path / "state.json", tmp_path / "snapshot.json"
+    catalog = network(1)
+    refresh(state, public, catalog, time(3, 5), seed=time(3, 5))
+    known = station(1, (9, [reading(5)]))
+    result = refresh(
+        state,
+        public,
+        catalog,
+        time(9, 5),
+        lambda: (snapshot(known, station(7, (9, [reading(6)]))), time(9, 6), "first"),
+    )
+    assert result["status"] == "succeeded"
+    assert result["drift"] == {"missing": [], "unexpected": [{"code": "S-7", "id": 7}]}
+    assert [s["code"] for s in json.loads(public.read_bytes())["stations"]] == ["S-1"]
+    assert json.loads(state.read_bytes())["drift"] == result["drift"]
+    result = refresh(
+        state,
+        public,
+        catalog,
+        time(15, 6),
+        lambda: (snapshot(station(1, (15, [reading(5)]))), time(15, 7), "second"),
+    )
+    assert result["status"] == "succeeded"
+    assert "drift" not in json.loads(state.read_bytes())
