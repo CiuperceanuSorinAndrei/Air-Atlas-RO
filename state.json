@@ -1,1 +1,1 @@
-{"kind": "data", "lastAttempt": "2026-12-16T12:20:40.718763+00:00", "lastSuccess": "2026-12-15T09:22:24.559662+00:00", "measuredStations": 181, "reason": null, "reservation": "49795191043-1", "stations": 188, "status": "attempted"}
+{"drift": {"missing": [], "unexpected": [{"code": "MM-8", "id": 27241}]}, "kind": "data", "lastAttempt": "2026-12-16T12:20:40.718763+00:00", "lastSuccess": "2026-12-16T12:20:44.105706+00:00", "measuredStations": 181, "reason": null, "reservation": "49795191043-1", "stations": 188, "status": "succeeded"}
